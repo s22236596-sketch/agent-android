@@ -29,6 +29,12 @@ class SmokeTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AgentApp
 
     private fun open(item: String) {
+        // Hide the IME first; it can cover the dropdown after a message has been typed.
+        compose.activityRule.scenario.onActivity { activity ->
+            val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+        }
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Menu").performClick()
         // Advance the popup animation before querying/clicking its semantics node.
         compose.mainClock.advanceTimeBy(500)
