@@ -93,6 +93,9 @@ class CoreTest {
         val body = ": keepalive\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"x\"}\n\ndata: [DONE]\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n"
         assertEquals(2, McpClient.parse("text/event-stream", body, 2).getInt("id"))
         assertEquals(5, McpClient.parse("application/json", "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}", 5).getInt("id"))
+        assertFalse(runCatching {
+            McpClient.parse("application/json", "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}", 5)
+        }.isSuccess)
         val ch = McpOAuth.pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
         assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", ch)
     }
@@ -102,6 +105,8 @@ class CoreTest {
         assertEquals("http://localhost:8765/mcp", McpClient.validateServerUrl("http://localhost:8765/mcp"))
         assertTrue(McpClient.isSecureForToken("https://example.com/mcp"))
         assertTrue(McpClient.isSecureForToken("http://127.0.0.1:8765/mcp"))
+        assertTrue(McpClient.isLoopbackUrl("http://localhost:8765/mcp"))
+        assertFalse(McpClient.isLoopbackUrl("https://example.com/mcp"))
         assertFalse(McpClient.isSecureForToken("http://localhost.evil.example/mcp"))
         assertFalse(McpClient.isSecureForToken("http://127.0.0.1.evil.example/mcp"))
         assertFalse(runCatching { McpClient.validateServerUrl("http://example.com/mcp") }.isSuccess)
@@ -138,6 +143,13 @@ class CoreTest {
     @Test(expected = IllegalArgumentException::class) fun blocksIpv6UniqueLocal() = Net.requirePublic("fd00::1")
 
     @Test(expected = IllegalArgumentException::class) fun blocksCgnat() = Net.requirePublic("100.64.0.1")
+
+    @Test fun blocksReservedIPv4Ranges() {
+        listOf("192.0.0.1", "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "240.0.0.1")
+            .forEach { address ->
+                assertFalse("$address should not be treated as public", runCatching { Net.requirePublic(address) }.isSuccess)
+            }
+    }
 
     /** Real network check; skipped unless LIVE=1 so normal builds never depend on third parties. */
     @Test fun liveWeb() {
