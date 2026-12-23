@@ -30,7 +30,11 @@ class SmokeTest {
 
     private fun open(item: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText(item).performClick()
+        // DropdownMenu is composed asynchronously; wait for its semantics node before tapping.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(item, substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(item, substring = false).performClick()
     }
 
     @Test fun screensOpen() {
