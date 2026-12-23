@@ -319,6 +319,12 @@ object McpOAuth {
     fun isSafeOAuthEndpoint(raw: String): Boolean =
         runCatching { validateOAuthEndpoint(raw); true }.getOrDefault(false)
 
+    fun isMatchingIssuer(expected: String, actual: String, allowLoopbackHttp: Boolean = false): Boolean =
+        runCatching {
+            validateOAuthEndpoint(expected, allowLoopbackHttp).trimEnd('/') ==
+                validateOAuthEndpoint(actual, allowLoopbackHttp).trimEnd('/')
+        }.getOrDefault(false)
+
     private fun fetchJson(rawUrl: String, allowLoopbackHttp: Boolean = false): JSONObject? = runCatching {
         val endpoint = validateOAuthEndpoint(rawUrl, allowLoopbackHttp)
         val local = allowLoopbackHttp && isLoopbackHost(URI(endpoint).host.orEmpty())
@@ -352,6 +358,8 @@ object McpOAuth {
         val asMeta = fetchJson("$authServer/.well-known/oauth-authorization-server", allowLoopbackOAuth)
             ?: fetchJson("$authServer/.well-known/openid-configuration", allowLoopbackOAuth)
             ?: error("Is server par OAuth metadata nahi mila. Personal Access Token / Bearer token se connect karo.")
+        val issuer = asMeta.optString("issuer").ifBlank { error("OAuth metadata issuer missing") }
+        check(isMatchingIssuer(authServer, issuer, allowLoopbackOAuth)) { "OAuth metadata issuer mismatch" }
         val authEndpoint = validateOAuthEndpoint(
             asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") }, allowLoopbackOAuth)
         val authHost = URI(authEndpoint).host.orEmpty()
