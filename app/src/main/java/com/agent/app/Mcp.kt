@@ -318,7 +318,7 @@ object McpOAuth {
 
     private fun fetchJson(rawUrl: String, allowLoopbackHttp: Boolean = false): JSONObject? = runCatching {
         val endpoint = validateOAuthEndpoint(rawUrl, allowLoopbackHttp)
-        val local = isLoopbackHost(URI(endpoint).host.orEmpty())
+        val local = allowLoopbackHttp && isLoopbackHost(URI(endpoint).host.orEmpty())
         val r = Net.request(endpoint, "GET", mapOf("Accept" to "application/json"),
             timeoutMs = 10_000, publicOnly = !local)
         if (r.code in 200..299) JSONObject(r.text) else null
@@ -361,7 +361,7 @@ object McpOAuth {
                 error("Ye server auto OAuth login (Dynamic Client Registration) support nahi karta. Token (PAT) se connect karo.")
             }
             val regEndpoint = validateOAuthEndpoint(regEndpointRaw, allowLoopbackOAuth)
-            val regLocal = isLoopbackHost(URI(regEndpoint).host.orEmpty())
+            val regLocal = allowLoopbackOAuth && isLoopbackHost(URI(regEndpoint).host.orEmpty())
             val payload = JSONObject()
                 .put("client_name", "AGENT Android")
                 .put("redirect_uris", JSONArray().put(REDIRECT_URI))
@@ -394,7 +394,7 @@ object McpOAuth {
 
     fun exchangeCode(pending: PendingMcpOAuth, code: String): JSONObject {
         val endpoint = validateOAuthEndpoint(pending.tokenEndpoint, pending.allowLoopbackOAuth)
-        val local = isLoopbackHost(URI(endpoint).host.orEmpty())
+        val local = pending.allowLoopbackOAuth && isLoopbackHost(URI(endpoint).host.orEmpty())
         val body = listOf(
             "grant_type" to "authorization_code",
             "code" to code,
