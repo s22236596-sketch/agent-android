@@ -97,6 +97,7 @@ class Llm(private val context: Context) {
                 )
                 try {
                     e.initialize()
+                    coroutineContext.ensureActive()
                 } catch (t: Throwable) {
                     runCatching { e.close() }
                     throw t
@@ -106,7 +107,6 @@ class Llm(private val context: Context) {
                     if (failures.isNotEmpty()) add("Fallback hua: ${failures.last()}")
                     if (plan.maxTokens < targetTokens) add("Context ${targetTokens / 1024}K ki jagah ${plan.maxTokens / 1024}K pe load hua")
                 }
-                coroutineContext.ensureActive()
                 state.value = LlmState(
                     model = model.name,
                     backend = if (plan.gpu) "GPU" else "CPU",
