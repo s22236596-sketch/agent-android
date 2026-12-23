@@ -161,7 +161,7 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
         val commons = runCatching { imagesResponse(commonsUrl) }.getOrNull()
         val commonsPages = commons?.optJSONObject("query")?.optJSONObject("pages")
         // Commons search can be temporarily unavailable; use Wikipedia's file index as a real fallback.
-        val root = if (commonsPages != null && commonsPages.length() > 0) commons else imagesResponse(wikipediaUrl)
+        val root = if (commonsPages != null && commonsPages.length() > 0) commons!! else imagesResponse(wikipediaUrl)
         val pages = root.optJSONObject("query")?.optJSONObject("pages") ?: return JSONArray()
         val items = pages.keys().asSequence().map { pages.getJSONObject(it) }.sortedBy { it.optInt("index") }.mapNotNull { p ->
             val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
