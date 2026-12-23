@@ -141,9 +141,17 @@ class CoreTest {
     @Test fun liveWeb() {
         org.junit.Assume.assumeTrue(System.getenv("LIVE") == "1")
         val web = Web()
-        println("LIVE search: " + web.search("Taj Mahal").map { it.url })
-        println("LIVE images: " + web.images("Taj Mahal").length())
-        println("LIVE page: " + web.page("https://en.wikipedia.org/wiki/Taj_Mahal", "built by").take(200))
-        println("LIVE download: " + web.checkDownload("https://github.com/gradle/gradle/archive/refs/tags/v8.0.0.zip"))
+        val search = web.search("Taj Mahal")
+        assertTrue("Live web search returned no results", search.isNotEmpty())
+        println("LIVE search: " + search.map { it.url })
+        val images = web.images("Taj Mahal")
+        assertTrue("Live image search returned no images", images.length() > 0)
+        println("LIVE images: " + images.length())
+        val page = web.page("https://en.wikipedia.org/wiki/Taj_Mahal", "built by")
+        assertTrue("Live page fetch returned no useful text", page.contains("Taj Mahal", ignoreCase = true))
+        println("LIVE page: " + page.take(200))
+        val download = web.checkDownload("https://github.com/gradle/gradle/archive/refs/tags/v8.0.0.zip")
+        assertTrue("Live download check did not identify a direct file", download.getBoolean("is_direct_file"))
+        println("LIVE download: " + download)
     }
 }
