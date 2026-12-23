@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +85,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
     val messages = remember(version, chatId) { if (chatId.isEmpty()) emptyList() else app.db.messages(chatId) }
     val list = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val menuScope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Att?>(null) }
@@ -136,6 +138,10 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                 }
                 Box {
                     IconButton(onClick = {
+                        // Release the composer focus as well as hiding the IME. Keeping the
+                        // text field focused can cause Android to reclaim the keyboard and
+                        // cover/dismiss the popup after a send.
+                        focusManager.clearFocus(force = true)
                         keyboardController?.hide()
                         menuScope.launch {
                             // Let the IME dismissal animate before the popup takes focus.
