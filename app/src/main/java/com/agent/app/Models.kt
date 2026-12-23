@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
-import java.net.URL
 import java.security.MessageDigest
 
 data class ModelSpec(val file: String, val repo: String, val label: String, val sizeLabel: String, val capabilities: String) {
@@ -116,7 +115,14 @@ class Models(private val context: Context) {
     /** Checks SHA-256 against what Hugging Face publishes before accepting the file. */
     suspend fun verify(spec: ModelSpec): String = withContext(Dispatchers.IO) {
         val part = File(dir, spec.file + ".part")
-        val tree = JSONArray(URL("https://huggingface.co/api/models/${spec.repo}/tree/main").readText())
+        val metadata = Net.request(
+            "https://huggingface.co/api/models/${spec.repo}/tree/main",
+            timeoutMs = 15_000,
+            maxBytes = 2_000_000,
+            publicOnly = true,
+        )
+        check(metadata.code in 200..299) { "Hugging Face metadata HTTP ${metadata.code}" }
+        val tree = JSONArray(metadata.text)
         val expected = (0 until tree.length()).map { tree.getJSONObject(it) }
             .first { it.getString("path") == spec.file }.getJSONObject("lfs").getString("oid")
         val digest = MessageDigest.getInstance("SHA-256")
