@@ -264,6 +264,7 @@ data class PendingMcpOAuth(
     val codeVerifier: String,
     val state: String,
     val redirectUri: String,
+    val allowLoopbackOAuth: Boolean = false,
 )
 
 data class McpOAuthStart(
@@ -297,7 +298,7 @@ object McpOAuth {
     }
 
     /** OAuth endpoints must be HTTPS; plain HTTP is permitted only for a loopback dev server. */
-    fun validateOAuthEndpoint(raw: String, allowLoopbackHttp: Boolean = true): String {
+    fun validateOAuthEndpoint(raw: String, allowLoopbackHttp: Boolean = false): String {
         val uri = URI(raw.trim())
         val scheme = uri.scheme?.lowercase()
         val host = uri.host
@@ -315,8 +316,8 @@ object McpOAuth {
     fun isSafeOAuthEndpoint(raw: String): Boolean =
         runCatching { validateOAuthEndpoint(raw); true }.getOrDefault(false)
 
-    private fun fetchJson(rawUrl: String): JSONObject? = runCatching {
-        val endpoint = validateOAuthEndpoint(rawUrl)
+    private fun fetchJson(rawUrl: String, allowLoopbackHttp: Boolean = false): JSONObject? = runCatching {
+        val endpoint = validateOAuthEndpoint(rawUrl, allowLoopbackHttp)
         val local = isLoopbackHost(URI(endpoint).host.orEmpty())
         val r = Net.request(endpoint, "GET", mapOf("Accept" to "application/json"),
             timeoutMs = 10_000, publicOnly = !local)
@@ -326,6 +327,7 @@ object McpOAuth {
     fun discoverAndStart(serverId: String, serverUrl: String, wwwAuthenticate: String = "", staticClientId: String = ""): McpOAuthStart {
         val safeServerUrl = McpClient.validateServerUrl(serverUrl)
         val parsed = URI(safeServerUrl)
+        val allowLoopbackOAuth = isLoopbackHost(parsed.host.orEmpty())
         val origin = "${parsed.scheme}://${parsed.rawAuthority}"
         val resourcePath = parsed.path.orEmpty().trimEnd('/')
 
@@ -336,21 +338,21 @@ object McpOAuth {
             if (resourcePath.isNotEmpty()) add("$origin/.well-known/oauth-protected-resource$resourcePath")
             add("$origin/.well-known/oauth-protected-resource")
         }
-        val prm = prmCandidates.firstNotNullOfOrNull(::fetchJson)
+        val prm = prmCandidates.firstNotNullOfOrNull { fetchJson(it, allowLoopbackOAuth) }
         val authServerRaw = prm?.optJSONArray("authorization_servers")?.optString(0)?.trimEnd('/')?.ifBlank { null } ?: origin
-        val authServer = validateOAuthEndpoint(authServerRaw).trimEnd('/')
+        val authServer = validateOAuthEndpoint(authServerRaw, allowLoopbackOAuth).trimEnd('/')
         val scope = prm?.optJSONArray("scopes_supported")?.let { a ->
             (0 until minOf(a.length(), 6)).joinToString(" ") { a.getString(it) }
         }.orEmpty()
 
         // 2. Fetch Authorization Server metadata (RFC 8414 or OpenID fallback).
-        val asMeta = fetchJson("$authServer/.well-known/oauth-authorization-server")
-            ?: fetchJson("$authServer/.well-known/openid-configuration")
+        val asMeta = fetchJson("$authServer/.well-known/oauth-authorization-server", allowLoopbackOAuth)
+            ?: fetchJson("$authServer/.well-known/openid-configuration", allowLoopbackOAuth)
             ?: error("Is server par OAuth metadata nahi mila. Personal Access Token / Bearer token se connect karo.")
         val authEndpoint = validateOAuthEndpoint(
-            asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") })
+            asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") }, allowLoopbackOAuth)
         val tokenEndpoint = validateOAuthEndpoint(
-            asMeta.optString("token_endpoint").ifBlank { error("OAuth token_endpoint missing") })
+            asMeta.optString("token_endpoint").ifBlank { error("OAuth token_endpoint missing") }, allowLoopbackOAuth)
 
         // 3. Use static Client ID or RFC 7591 Dynamic Client Registration.
         val clientId = staticClientId.trim().ifBlank {
@@ -358,7 +360,7 @@ object McpOAuth {
             if (regEndpointRaw.isBlank()) {
                 error("Ye server auto OAuth login (Dynamic Client Registration) support nahi karta. Token (PAT) se connect karo.")
             }
-            val regEndpoint = validateOAuthEndpoint(regEndpointRaw)
+            val regEndpoint = validateOAuthEndpoint(regEndpointRaw, allowLoopbackOAuth)
             val regLocal = isLoopbackHost(URI(regEndpoint).host.orEmpty())
             val payload = JSONObject()
                 .put("client_name", "AGENT Android")
@@ -387,11 +389,11 @@ object McpOAuth {
             append("&resource=").append(enc(serverUrl))
             if (scope.isNotBlank()) append("&scope=").append(enc(scope))
         }
-        return McpOAuthStart(authUrl, PendingMcpOAuth(serverId, serverUrl, tokenEndpoint, clientId, verifier, state, REDIRECT_URI))
+        return McpOAuthStart(authUrl, PendingMcpOAuth(serverId, safeServerUrl, tokenEndpoint, clientId, verifier, state, REDIRECT_URI, allowLoopbackOAuth))
     }
 
     fun exchangeCode(pending: PendingMcpOAuth, code: String): JSONObject {
-        val endpoint = validateOAuthEndpoint(pending.tokenEndpoint)
+        val endpoint = validateOAuthEndpoint(pending.tokenEndpoint, pending.allowLoopbackOAuth)
         val local = isLoopbackHost(URI(endpoint).host.orEmpty())
         val body = listOf(
             "grant_type" to "authorization_code",
