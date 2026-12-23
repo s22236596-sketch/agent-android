@@ -107,7 +107,8 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
         TopBar(
             title = "AGENT",
             subtitle = {
@@ -210,57 +211,63 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
         }
         Composer(app, chatId, messages, open, go) { viewing = it }
     }
-    // An in-tree modal sheet avoids the IME/focus race of a window-anchored DropdownMenu.
-    if (menu) {
-        val chatCount = remember(version) { app.db.chats("").size }
-        ModalBottomSheet(
-            onDismissRequest = { menu = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF24242A),
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-            dragHandle = {
+        // Draw the menu inside the existing Compose window. Unlike Popup and ModalBottomSheet,
+        // this overlay stays anchored while Android shows or hides the software keyboard.
+        if (menu) {
+            val chatCount = remember(version) { app.db.chats("").size }
+            Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.padding(top = 10.dp, bottom = 6.dp).width(36.dp).height(4.dp)
-                        .background(Line, RoundedCornerShape(2.dp))
+                    Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .clickable { menu = false }
                 )
-            },
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 18.dp)) {
-                MenuCardItem(
-                    icon = Icons.Default.AddComment,
-                    tint = AccentGreen,
-                    title = "New Chat",
-                    subtitle = "Fresh conversation",
-                    onClick = { menu = false; open("") },
-                )
-                MenuCardItem(
-                    icon = Icons.Default.History,
-                    tint = AccentBlue,
-                    title = "Chat History",
-                    subtitle = if (chatCount > 0) "$chatCount saved chats" else "Search & manage",
-                    badge = if (otherRunningChat != null) "LIVE" else null,
-                    badgeColor = AccentAmber,
-                    onClick = { menu = false; go(Screen.HISTORY) },
-                )
-                MenuCardItem(
-                    icon = Icons.Default.Extension,
-                    tint = AccentAmber,
-                    title = "Plugins",
-                    subtitle = if (connectedMcp > 0) "$connectedMcp MCP connected" else "MCP & GitHub",
-                    badge = if (connectedMcp > 0) "$connectedMcp" else null,
-                    badgeColor = AccentGreen,
-                    onClick = { menu = false; go(Screen.PLUGINS) },
-                )
-                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Line.copy(alpha = 0.7f))
-                MenuCardItem(
-                    icon = Icons.Default.Settings,
-                    tint = Color(0xFFD0D0DA),
-                    title = "Settings",
-                    subtitle = if (llm.model != null) "${llm.backend} • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
-                    badge = if (diagCount > 0) "$diagCount" else null,
-                    badgeColor = AccentRed,
-                    onClick = { menu = false; go(Screen.SETTINGS) },
-                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(top = 60.dp, end = 8.dp)
+                        .widthIn(min = 230.dp, max = 290.dp),
+                    color = Color(0xFF24242A),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Line),
+                    shadowElevation = 12.dp,
+                ) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        MenuCardItem(
+                            icon = Icons.Default.AddComment,
+                            tint = AccentGreen,
+                            title = "New Chat",
+                            subtitle = "Fresh conversation",
+                            onClick = { menu = false; open("") },
+                        )
+                        MenuCardItem(
+                            icon = Icons.Default.History,
+                            tint = AccentBlue,
+                            title = "Chat History",
+                            subtitle = if (chatCount > 0) "$chatCount saved chats" else "Search & manage",
+                            badge = if (otherRunningChat != null) "LIVE" else null,
+                            badgeColor = AccentAmber,
+                            onClick = { menu = false; go(Screen.HISTORY) },
+                        )
+                        MenuCardItem(
+                            icon = Icons.Default.Extension,
+                            tint = AccentAmber,
+                            title = "Plugins",
+                            subtitle = if (connectedMcp > 0) "$connectedMcp MCP connected" else "MCP & GitHub",
+                            badge = if (connectedMcp > 0) "$connectedMcp" else null,
+                            badgeColor = AccentGreen,
+                            onClick = { menu = false; go(Screen.PLUGINS) },
+                        )
+                        HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Line.copy(alpha = 0.7f))
+                        MenuCardItem(
+                            icon = Icons.Default.Settings,
+                            tint = Color(0xFFD0D0DA),
+                            title = "Settings",
+                            subtitle = if (llm.model != null) "${llm.backend} • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
+                            badge = if (diagCount > 0) "$diagCount" else null,
+                            badgeColor = AccentRed,
+                            onClick = { menu = false; go(Screen.SETTINGS) },
+                        )
+                    }
+                }
             }
         }
     }
