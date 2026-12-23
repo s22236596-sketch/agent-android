@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -84,6 +85,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
     val messages = remember(version, chatId) { if (chatId.isEmpty()) emptyList() else app.db.messages(chatId) }
     val list = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val menuScope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Att?>(null) }
     val animate = app.animationsEnabled
@@ -134,7 +136,13 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                     StatusPill("$connectedMcp MCP", AccentGreen, pulsing = true) { go(Screen.PLUGINS) }
                 }
                 Box {
-                    IconButton(onClick = { keyboardController?.hide(); menu = true }) {
+                    IconButton(onClick = {
+                        keyboardController?.hide()
+                        menuScope.launch {
+                            delay(250)
+                            menu = true
+                        }
+                    }) {
                         Box {
                             Icon(Icons.Default.Menu, "Menu")
                             if (otherRunningChat != null || diagCount > 0) {
