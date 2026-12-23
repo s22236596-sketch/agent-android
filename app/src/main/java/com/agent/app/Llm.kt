@@ -16,7 +16,10 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.tool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -78,8 +81,10 @@ class Llm(private val context: Context) {
             }
         }
         val failures = mutableListOf<String>()
+        val coroutineContext = currentCoroutineContext()
         for (plan in plans) {
             try {
+                coroutineContext.ensureActive()
                 val e = Engine(
                     EngineConfig(
                         modelPath = model.absolutePath,
@@ -101,6 +106,7 @@ class Llm(private val context: Context) {
                     if (failures.isNotEmpty()) add("Fallback hua: ${failures.last()}")
                     if (plan.maxTokens < targetTokens) add("Context ${targetTokens / 1024}K ki jagah ${plan.maxTokens / 1024}K pe load hua")
                 }
+                coroutineContext.ensureActive()
                 state.value = LlmState(
                     model = model.name,
                     backend = if (plan.gpu) "GPU" else "CPU",
@@ -112,6 +118,10 @@ class Llm(private val context: Context) {
                 )
                 return@withContext
             } catch (t: Throwable) {
+                if (t is CancellationException) {
+                    state.value = LlmState()
+                    throw t
+                }
                 Diag.log("load ${if (plan.gpu) "GPU" else "CPU"} vision=${plan.vision} ctx=${plan.maxTokens}", t)
                 failures += "${if (plan.gpu) "GPU" else "CPU"} ${plan.maxTokens / 1024}K: ${t.message?.take(160)}"
             }
