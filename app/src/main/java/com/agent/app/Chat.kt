@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -82,6 +83,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
     val diagCount by Diag.count.collectAsState()
     val messages = remember(version, chatId) { if (chatId.isEmpty()) emptyList() else app.db.messages(chatId) }
     val list = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Att?>(null) }
     val animate = app.animationsEnabled
@@ -132,7 +134,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                     StatusPill("$connectedMcp MCP", AccentGreen, pulsing = true) { go(Screen.PLUGINS) }
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) {
+                    IconButton(onClick = { keyboardController?.hide(); menu = true }) {
                         Box {
                             Icon(Icons.Default.Menu, "Menu")
                             if (otherRunningChat != null || diagCount > 0) {
