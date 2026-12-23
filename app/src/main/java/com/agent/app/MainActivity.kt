@@ -49,7 +49,7 @@ private val Colors = darkColorScheme(
     outline = Line,
 )
 
-enum class Screen { CHAT, HISTORY, SETTINGS, PLUGINS }
+enum class Screen { CHAT, MENU, HISTORY, SETTINGS, PLUGINS }
 
 /** Appearance values that Settings can change while the app is open. */
 object Appearance {
@@ -151,6 +151,7 @@ private fun Root(app: AgentApp) {
         ) { current ->
             when (current) {
                 Screen.CHAT -> ChatScreen(app, chatId, ::open) { screen = it }
+                Screen.MENU -> AgentMenuScreen(app, ::open, { screen = it }, back)
                 Screen.HISTORY -> History(app, chatId, ::open, back)
                 Screen.SETTINGS -> SettingsScreen(app, chatId, ::open, back)
                 Screen.PLUGINS -> PluginsScreen(app, chatId, ::open, back)
@@ -159,6 +160,7 @@ private fun Root(app: AgentApp) {
     } else {
         when (screen) {
             Screen.CHAT -> ChatScreen(app, chatId, ::open) { screen = it }
+            Screen.MENU -> AgentMenuScreen(app, ::open, { screen = it }, back)
             Screen.HISTORY -> History(app, chatId, ::open, back)
             Screen.SETTINGS -> SettingsScreen(app, chatId, ::open, back)
             Screen.PLUGINS -> PluginsScreen(app, chatId, ::open, back)
