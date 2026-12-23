@@ -8,7 +8,18 @@ class ToolRun(private val onChange: () -> Unit = {}) {
     private val events = mutableListOf<JSONObject>()
     private val sources = LinkedHashMap<String, String>()
     private val images = mutableListOf<JSONObject>()
+    private var thinking = false
     var tokens: JSONObject? = null
+
+    fun setThinking(active: Boolean, notify: Boolean = true) {
+        val changed = synchronized(this) {
+            if (thinking == active) false else {
+                thinking = active
+                true
+            }
+        }
+        if (changed && notify) onChange()
+    }
 
     fun start(name: String, args: String): JSONObject {
         val e = JSONObject().put("name", name).put("args", args.take(200)).put("state", "running")
@@ -39,6 +50,7 @@ class ToolRun(private val onChange: () -> Unit = {}) {
         .put("tools", JSONArray(events))
         .put("sources", JSONArray(sources.map { JSONObject().put("url", it.key).put("title", it.value) }))
         .put("images", JSONArray(images))
+        .put("thinking", thinking)
         .put("tokens", tokens)
         .toString()
 }

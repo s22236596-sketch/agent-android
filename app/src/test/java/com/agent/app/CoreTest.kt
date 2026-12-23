@@ -8,9 +8,15 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class CoreTest {
-    private fun zip(vararg entries: Pair<String, String>): File = File.createTempFile("t", ".zip").apply {
+    private fun zip(vararg entries: Pair<String, String>): File = File.createTempFile("test", ".zip").apply {
         deleteOnExit()
-        ZipOutputStream(outputStream()).use { z -> entries.forEach { z.putNextEntry(ZipEntry(it.first)); z.write(it.second.toByteArray()) } }
+        ZipOutputStream(outputStream()).use { z ->
+            entries.forEach {
+                z.putNextEntry(ZipEntry(it.first))
+                z.write(it.second.toByteArray())
+                z.closeEntry()
+            }
+        }
     }
 
     @Test fun markdownBlocks() {
@@ -33,10 +39,20 @@ class CoreTest {
         val stereo48k = ByteArray(48000 * 4)
         assertEquals(16000 * 2, Wav.to16kMono(stereo48k, 48000, 2, 30).size)
         assertEquals(44, Wav.header(10).size)
+        assertEquals(0, Wav.to16kMono(ByteArray(0), 48000, 2, 30).size)
+        assertEquals(0, Wav.to16kMono(stereo48k, 0, 2, 30).size)
+        assertEquals(0, Wav.to16kMono(stereo48k, 48000, 0, 30).size)
     }
 
     @Test fun toolValidatesAndReportsFailure() {
-        val run = ToolRun()
+        var notifications = 0
+        val run = ToolRun { notifications++ }
+        run.setThinking(true)
+        run.setThinking(true)
+        assertTrue(JSONObject(run.json()).getBoolean("thinking"))
+        assertEquals(1, notifications)
+        run.setThinking(false, notify = false)
+        assertFalse(JSONObject(run.json()).getBoolean("thinking"))
         val tool = AgentTool("t", "d", listOf(Param("q", "q"))) { a, _ -> a.getString("q") }
         assertEquals("hi", tool.execute("""{"q":"hi"}""", run))
         assertTrue(JSONObject(tool.execute("{}", run)).getString("error").contains("q"))
@@ -62,6 +78,8 @@ class CoreTest {
     }
 
     @Test(expected = IllegalArgumentException::class) fun blocksLocalAddresses() = Net.requirePublic("127.0.0.1")
+
+    @Test(expected = IllegalArgumentException::class) fun blocksIpv6UniqueLocal() = Net.requirePublic("fd00::1")
 
     /** Real network check; skipped unless LIVE=1 so normal builds never depend on third parties. */
     @Test fun liveWeb() {

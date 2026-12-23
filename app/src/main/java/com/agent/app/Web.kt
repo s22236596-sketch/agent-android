@@ -34,6 +34,7 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
 
     private fun searx(query: String): List<Hit> {
         val r = get(searx.trimEnd('/') + "/search?format=json&q=" + enc(query))
+        check(r.code in 200..299) { "SearXNG HTTP ${r.code}" }
         val a = JSONObject(r.text).getJSONArray("results")
         return (0 until a.length()).map { a.getJSONObject(it) }.map { Hit(it.optString("title"), it.optString("url"), it.optString("content")) }
     }
@@ -51,7 +52,10 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
 
     private fun wikipedia(query: String): List<Hit> {
         val r = get("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=$maxResults&srsearch=" + enc(query))
-        val a = JSONObject(r.text).getJSONObject("query").getJSONArray("search")
+        check(r.code in 200..299) { "Wikipedia HTTP ${r.code}" }
+        val root = JSONObject(r.text)
+        root.optJSONObject("error")?.let { error("Wikipedia: ${it.optString("info", it.optString("code"))}") }
+        val a = root.getJSONObject("query").getJSONArray("search")
         return (0 until a.length()).map { a.getJSONObject(it) }.map {
             val title = it.getString("title")
             Hit(title, "https://en.wikipedia.org/wiki/" + enc(title.replace(' ', '_')), Jsoup.parse(it.optString("snippet")).text())
@@ -104,12 +108,17 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
     fun images(query: String): JSONArray {
         val r = get(
             "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=6" +
-                "&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&gsrsearch=" + enc("$query filetype:bitmap")
+                "&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=640&gsrsearch=" + enc("$query filetype:bitmap")
         )
-        val pages = JSONObject(r.text).optJSONObject("query")?.optJSONObject("pages") ?: return JSONArray()
+        check(r.code in 200..299) { "Image search HTTP ${r.code}" }
+        val root = JSONObject(r.text)
+        root.optJSONObject("error")?.let { error("Image search: ${it.optString("info", it.optString("code"))}") }
+        val pages = root.optJSONObject("query")?.optJSONObject("pages") ?: return JSONArray()
         val items = pages.keys().asSequence().map { pages.getJSONObject(it) }.sortedBy { it.optInt("index") }.mapNotNull { p ->
             val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
-            JSONObject().put("url", info.optString("thumburl")).put("page", info.optString("descriptionurl"))
+            val imageUrl = info.optString("thumburl").ifBlank { info.optString("url") }
+            if (imageUrl.isBlank()) return@mapNotNull null
+            JSONObject().put("url", imageUrl).put("page", info.optString("descriptionurl"))
                 .put("title", p.optString("title").removePrefix("File:").substringBeforeLast('.'))
         }.toList()
         return JSONArray(items)
@@ -122,7 +131,8 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
         },
         AgentTool("fetch_page", "Read the text of one web page to verify details.", listOf(Param("url", "page URL"), Param("query", "what to look for", false))) { a, run ->
             val text = page(a.getString("url"), a.optString("query"))
-            "[${run.cite(a.getString("url"), text.substringAfter("Title: ").substringBefore('\n').ifBlank { a.getString("url") })}] $text"
+            val finalUrl = text.substringAfter("URL: ", "").substringBefore('\n').ifBlank { a.getString("url") }
+            "[${run.cite(finalUrl, text.substringAfter("Title: ", "").substringBefore('\n').ifBlank { finalUrl })}] $text"
         },
         AgentTool("check_download", "Verify whether a URL is a direct file download before calling it one.", listOf(Param("url", "URL to check"))) { a, _ ->
             checkDownload(a.getString("url")).toString()

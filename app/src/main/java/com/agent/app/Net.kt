@@ -72,6 +72,8 @@ object Net {
     /** Stops a web page from steering the model into the phone or home network. */
     fun requirePublic(host: String) {
         val a = InetAddress.getByName(host)
-        require(!(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress)) { "Local network address blocked" }
+        val bytes = a.address
+        val uniqueLocal = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
+        require(!(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress || uniqueLocal)) { "Local network address blocked" }
     }
 }

@@ -42,7 +42,10 @@ object Text {
     fun zip(file: File, limit: Int): String = ZipFile(file).use { zip ->
         val entries = zip.entries().asSequence().filter { !it.isDirectory }.take(200).toList()
         val out = StringBuilder("ZIP contents (${entries.size} files):\n")
-        entries.forEach { out.append("- ").append(it.name).append(" (").append(it.size).append(" bytes)\n") }
+        entries.forEach { e ->
+            val sizeLabel = if (e.size >= 0) "${e.size} bytes" else "unknown size"
+            out.append("- ").append(e.name).append(" (").append(sizeLabel).append(")\n")
+        }
         for (e in entries) {
             val room = limit - out.length
             if (room < 200) break
@@ -60,9 +63,12 @@ object Wav {
     }.array()
 
     fun to16kMono(pcm: ByteArray, rate: Int, channels: Int, maxSeconds: Int): ByteArray {
+        if (pcm.isEmpty() || rate <= 0 || channels <= 0 || maxSeconds <= 0) return ByteArray(0)
         val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val frames = samples.limit() / channels
+        if (frames <= 0) return ByteArray(0)
         val outFrames = minOf((frames.toLong() * 16000 / rate).toInt(), 16000 * maxSeconds)
+        if (outFrames <= 0) return ByteArray(0)
         val out = ByteBuffer.allocate(outFrames * 2).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until outFrames) {
             val src = minOf((i.toLong() * rate / 16000).toInt(), frames - 1)

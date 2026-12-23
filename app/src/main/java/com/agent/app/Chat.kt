@@ -123,12 +123,13 @@ private fun Composer(app: AgentApp, chatId: String, messages: List<Msg>, open: (
         scope.launch {
             copying++
             error = null
-            uris.take(10 - files.size).forEach { uri ->
+            val room = (10 - files.size).coerceAtLeast(0)
+            uris.take(room).forEach { uri ->
                 runCatching { withContext(Dispatchers.IO) { Files.import(context, uri) } }
                     .onSuccess { files.add(it) }
                     .onFailure { Diag.log("attach", it); error = it.message }
             }
-            if (files.size >= 10 && uris.size > 1) error = "Ek message mein 10 files tak"
+            if (uris.size > room) error = "Ek message mein 10 files tak"
             copying--
         }
     }
@@ -308,6 +309,7 @@ private fun MessageItem(app: AgentApp, m: Msg, llm: LlmState, view: (Att) -> Uni
             Status.QUEUED -> "Queue mein hai…"
             Status.STREAMING -> when {
                 llm.loading -> "Model load ho raha hai…"
+                meta.optBoolean("thinking") -> "Soch raha hai…"
                 tools.any { it.optString("state") == "running" } -> null
                 m.text.isEmpty() -> "Soch raha hai…"
                 else -> null

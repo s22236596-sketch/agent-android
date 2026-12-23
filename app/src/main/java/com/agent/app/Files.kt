@@ -123,9 +123,12 @@ object Files {
     fun pdfPages(file: File, max: Int, width: Int): List<Bitmap> =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { renderer ->
-                (0 until minOf(renderer.pageCount, max)).map { i ->
+                (0 until minOf(renderer.pageCount, max)).mapNotNull { i ->
                     renderer.openPage(i).use { page ->
-                        val bitmap = Bitmap.createBitmap(width, width * page.height / page.width, Bitmap.Config.ARGB_8888)
+                        if (page.width <= 0 || page.height <= 0) return@use null
+                        val targetW = maxOf(1, width)
+                        val targetH = maxOf(1, targetW * page.height / page.width)
+                        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap
@@ -159,10 +162,20 @@ object Files {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(file.absolutePath)
-            val frames = (0 until 4).mapNotNull { i ->
-                r.getFrameAtTime(durationMs * 1000 * (2 * i + 1) / 8, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { f ->
-                    val scale = minOf(1f, 768f / maxOf(f.width, f.height))
-                    jpeg(context, Bitmap.createScaledBitmap(f, (f.width * scale).toInt(), (f.height * scale).toInt(), true))
+            val timestamps = if (durationMs > 0) (0 until 4).map { i -> durationMs * 1000 * (2 * i + 1) / 8 } else listOf(0L)
+            val frames = timestamps.mapNotNull { ts ->
+                r.getFrameAtTime(ts, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { f ->
+                    val maxSide = maxOf(f.width, f.height)
+                    if (maxSide <= 0) {
+                        f.recycle()
+                        return@let null
+                    }
+                    val scale = minOf(1f, 768f / maxSide)
+                    val scaled = Bitmap.createScaledBitmap(f, maxOf(1, (f.width * scale).toInt()), maxOf(1, (f.height * scale).toInt()), true)
+                    val path = jpeg(context, scaled)
+                    if (scaled !== f) f.recycle()
+                    scaled.recycle()
+                    path
                 }
             }
             return Extracted(images = frames, note = "Video ke ${frames.size} frames dekhe gaye, awaaz nahi suni gayi")

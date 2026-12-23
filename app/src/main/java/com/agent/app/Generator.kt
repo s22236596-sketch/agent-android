@@ -105,7 +105,7 @@ class Generator(private val app: AgentApp) {
         val userIndex = all.indexOfLast { it.role == "user" }
         if (userIndex < 0) return@withLock
         val user = all[userIndex]
-        val out = StringBuilder()
+        val out = StringBuffer()
         var saved = 0L
         lateinit var run: ToolRun
         run = ToolRun { app.db.setAnswer(messageId, out.toString(), Status.STREAMING, meta = run.json()) }
@@ -160,22 +160,26 @@ class Generator(private val app: AgentApp) {
 
             app.llm.generate(
                 Llm.Request(history, prompt.toString(), images.take(4), audio.take(1), system, tools, thinking, effort), run,
-                onThought = {},
+                onThought = { run.setThinking(true) },
             ) { piece ->
+                if (piece.isNotEmpty()) run.setThinking(false, notify = false)
                 out.append(piece)
                 val now = System.currentTimeMillis()
                 if (now - saved > 120) {
                     saved = now
-                    app.db.setAnswer(messageId, out.toString(), Status.STREAMING)
+                    app.db.setAnswer(messageId, out.toString(), Status.STREAMING, meta = run.json())
                 }
             }
             currentCoroutineContext().ensureActive()
+            run.setThinking(false, notify = false)
             app.db.setAnswer(messageId, out.toString(), Status.DONE, backend = app.llm.state.value.backend, meta = run.json())
         } catch (e: CancellationException) {
+            run.setThinking(false, notify = false)
             app.db.setAnswer(messageId, out.toString(), Status.CANCELLED, meta = run.json())
             throw e
         } catch (t: Throwable) {
             Diag.log("generation", t)
+            run.setThinking(false, notify = false)
             val message = if (t is OutOfMemoryError) "Memory kam pad gayi. Dusre apps band karke retry karo." else t.message
             app.db.setAnswer(messageId, out.toString(), Status.FAILED, error = message ?: t.javaClass.simpleName, meta = run.json())
         } finally {

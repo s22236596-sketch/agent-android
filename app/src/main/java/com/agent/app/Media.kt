@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -113,7 +114,7 @@ fun AttachmentCard(a: Att, onOpen: () -> Unit, onRemove: (() -> Unit)? = null) {
                         Kind.AUDIO -> Icons.Default.GraphicEq
                         Kind.PDF, Kind.DOC, Kind.TEXT -> Icons.Default.Description
                         Kind.ZIP -> Icons.Default.FolderZip
-                        else -> Icons.Default.InsertDriveFile
+                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
                     }, a.kind.name,
                 )
             }
@@ -223,11 +224,13 @@ fun Viewer(a: Att, close: () -> Unit) {
 private fun AudioPlayer(a: Att) {
     val player = remember(a.path) { runCatching { MediaPlayer().apply { setDataSource(a.path); prepare() } }.getOrNull() }
     var playing by remember { mutableStateOf(false) }
-    DisposableEffect(player) { onDispose { player?.release() } }
+    DisposableEffect(player) {
+        player?.setOnCompletionListener { playing = false }
+        onDispose { player?.release() }
+    }
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (player == null) Text("Ye audio play nahi ho sakta")
         else {
-            player.setOnCompletionListener { playing = false }
             Text(timeText(player.duration.toLong()), fontWeight = FontWeight.SemiBold)
             FilledIconButton(onClick = {
                 if (playing) player.pause() else player.start()

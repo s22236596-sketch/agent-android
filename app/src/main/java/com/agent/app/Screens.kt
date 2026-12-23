@@ -378,7 +378,7 @@ private fun GitHubSection(app: AgentApp) {
             Small("Tarika 1: fine-grained token (read-only access sabse safe)")
             OutlinedTextField(token, { token = it }, label = { Text("Token") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            Button({ app.secrets.put("github", token.trim()); token = ""; connected = app.secrets.get("github") != null }) { Text("Connect") }
+            Button(enabled = token.isNotBlank(), onClick = { app.secrets.put("github", token.trim()); token = ""; connected = app.secrets.get("github") != null }) { Text("Connect") }
             HorizontalDivider()
             Small("Tarika 2: device login (GitHub OAuth App ka Client ID chahiye, Device Flow ON)")
             OutlinedTextField(clientId, { clientId = it; prefs.edit().putString("githubClient", it.trim()).apply() },
