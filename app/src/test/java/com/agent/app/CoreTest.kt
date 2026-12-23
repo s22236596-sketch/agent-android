@@ -108,6 +108,8 @@ class CoreTest {
         assertFalse(runCatching { McpClient.validateServerUrl("https://user:pass@example.com/mcp") }.isSuccess)
         assertFalse(runCatching { McpClient.validateServerUrl("https://example.com/mcp#fragment") }.isSuccess)
 
+        assertTrue(McpOAuth.isMatchingIssuer("https://login.example.com", "https://login.example.com/"))
+        assertFalse(McpOAuth.isMatchingIssuer("https://login.example.com", "https://attacker.example"))
         assertTrue(McpOAuth.isSafeOAuthEndpoint("https://login.example.com/oauth/token"))
         assertFalse(McpOAuth.isSafeOAuthEndpoint("http://login.example.com/oauth/token"))
         assertFalse(McpOAuth.isSafeOAuthEndpoint("http://127.0.0.1/oauth/token"))
