@@ -163,8 +163,7 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
     fun hasToken(id: String): Boolean = !secrets.get("mcp_$id").isNullOrBlank()
 
     fun add(name: String, url: String, token: String, headers: Map<String, String> = emptyMap()): McpServer {
-        val cleanUrl = url.trim()
-        require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) { "URL http(s):// se shuru ho" }
+        val cleanUrl = McpClient.validateServerUrl(url)
         val server = McpServer(
             id = UUID.randomUUID().toString().take(8),
             name = name.trim().ifBlank { "MCP Server" },
@@ -181,8 +180,7 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
     }
 
     fun edit(server: McpServer, newToken: String?) {
-        val cleanUrl = server.url.trim()
-        require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) { "URL http(s):// se shuru ho" }
+        val cleanUrl = McpClient.validateServerUrl(server.url)
         if (newToken != null && newToken.isNotBlank()) {
             secrets.put("mcp_${server.id}", newToken.trim())
         }
@@ -308,6 +306,9 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
 
     /** Completes browser OAuth redirect (agent://oauth/callback?code=...&state=...). */
     fun finishOAuth(uri: Uri): Result<McpServer> = runCatching {
+        check(uri.scheme == "agent" && uri.host == "oauth" && uri.path == "/callback" && uri.fragment == null) {
+            "Invalid OAuth callback URL"
+        }
         val error = uri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
             val desc = uri.getQueryParameter("error_description") ?: error
@@ -317,11 +318,12 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
         val code = uri.getQueryParameter("code").orEmpty()
         val pending = pendingOAuthMap.remove(state) ?: error("OAuth session expire ya invalid state")
         check(code.isNotBlank()) { "Authorization code nahi mila" }
+        val server = servers.value.firstOrNull { it.id == pending.serverId } ?: error("Server hata diya gaya hai")
+        check(server.url == pending.serverUrl) { "MCP server URL changed during OAuth; sign in again" }
         val tokens = McpOAuth.exchangeCode(pending, code)
         val access = tokens.optString("access_token").ifBlank { error("OAuth access_token nahi mila") }
         secrets.put("mcp_${pending.serverId}", access)
         tokens.optString("refresh_token").takeIf { it.isNotBlank() }?.let { secrets.put("mcp_refresh_${pending.serverId}", it) }
-        val server = servers.value.firstOrNull { it.id == pending.serverId } ?: error("Server hata diya gaya hai")
         update(server.copy(authMode = "oauth", enabled = true))
         updateState(server.id, "OAuth token mil gaya, connecting…", "Connecting…", McpStatus.CONNECTING)
         connect(server)
