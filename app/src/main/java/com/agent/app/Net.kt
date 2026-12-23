@@ -6,7 +6,7 @@ import java.net.InetAddress
 import java.net.URL
 
 class Response(val code: Int, val url: String, val headers: Map<String, String>, val body: ByteArray) {
-    val text get() = String(body)
+    val text get() = String(body, Charsets.UTF_8)
     val type get() = headers["content-type"].orEmpty()
 }
 
@@ -81,12 +81,29 @@ object Net {
         for (a in addresses) {
             val bytes = a.address
             val uniqueLocal = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
-            val cgnat = bytes.size == 4 && (bytes[0].toInt() and 0xff) == 100 && (bytes[1].toInt() and 0xc0) == 64
-            val unspecified = bytes.size == 4 && (bytes[0].toInt() and 0xff) == 0
+            val ipv6Documentation = bytes.size == 16 &&
+                bytes[0] == 0x20.toByte() && bytes[1] == 0x01.toByte() &&
+                bytes[2] == 0x0d.toByte() && bytes[3] == 0xb8.toByte()
+            val v4 = bytes.size == 4
+            val first = if (v4) bytes[0].toInt() and 0xff else -1
+            val second = if (v4) bytes[1].toInt() and 0xff else -1
+            val third = if (v4) bytes[2].toInt() and 0xff else -1
+            val cgnat = v4 && first == 100 && (second and 0xc0) == 64
+            val unspecified = v4 && first == 0
+            // Non-global special-purpose IPv4 ranges not consistently classified by
+            // InetAddress (documentation, benchmarking, deprecated relay, reserved).
+            val reservedV4 = v4 && (
+                (first == 192 && second == 0) ||
+                    (first == 192 && second == 88 && third == 99) ||
+                    (first == 198 && second in 18..19) ||
+                    (first == 198 && second == 51 && third == 100) ||
+                    (first == 203 && second == 0 && third == 113) ||
+                    first >= 240
+                )
             require(
                 !(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress ||
-                    a.isMulticastAddress || uniqueLocal || cgnat || unspecified)
-            ) { "Local network address blocked" }
+                    a.isMulticastAddress || uniqueLocal || ipv6Documentation || cgnat || unspecified || reservedV4)
+            ) { "Non-public network address blocked" }
         }
     }
 }
