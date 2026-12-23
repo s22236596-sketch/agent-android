@@ -43,9 +43,19 @@ class McpClient(
         put("Accept", "application/json, text/event-stream")
         put("MCP-Protocol-Version", protocolVersion)
         session?.let { put("Mcp-Session-Id", it) }
-        customHeaders.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) put(k.trim(), v.trim()) }
+        val reserved = setOf("authorization", "proxy-authorization", "host", "cookie", "content-length",
+            "transfer-encoding", "connection", "content-type", "accept", "mcp-protocol-version", "mcp-session-id")
+        customHeaders.forEach { (k, v) ->
+            val key = k.trim()
+            val value = v.trim()
+            require(key.matches(Regex("[!#$%&'*+.^_\u0060|~0-9A-Za-z-]+")) && '\r' !in value && '\n' !in value) {
+                "Invalid MCP header"
+            }
+            require(key.lowercase() !in reserved) { "Reserved MCP header cannot be overridden: $key" }
+            if (key.isNotBlank() && value.isNotBlank()) put(key, value)
+        }
         if (!token.isNullOrBlank()) {
-            require(isSecureForToken(url)) { "Token sirf https ya localhost par bheja jayega" }
+            require(isSecureForToken(url)) { "Token sirf https ya exact localhost par bheja jayega" }
             put("Authorization", "Bearer $token")
         }
     }
@@ -70,6 +80,7 @@ class McpClient(
     }
 
     fun connect(): McpServerInfo {
+        validateServerUrl(url)
         session = null
         val result = rpc(
             "initialize",
@@ -191,8 +202,34 @@ class McpClient(
     }
 
     companion object {
-        fun isSecureForToken(url: String): Boolean =
-            url.startsWith("https://") || url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost")
+        private fun isLoopbackHost(host: String): Boolean {
+            val normalized = host.lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+            return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
+        }
+
+        /** Validate an MCP endpoint before saving it or making a network request. */
+        fun validateServerUrl(raw: String): String {
+            val uri = URI(raw.trim())
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host
+            require(uri.isAbsolute && (scheme == "https" || scheme == "http") && !host.isNullOrBlank()) {
+                "MCP URL must be an absolute HTTP(S) URL with a valid host"
+            }
+            require(uri.rawUserInfo == null && uri.rawFragment == null) {
+                "MCP URL must not contain credentials or a fragment"
+            }
+            require(uri.port == -1 || uri.port in 1..65535) { "Invalid MCP URL port" }
+            require(scheme == "https" || isLoopbackHost(host)) {
+                "Remote MCP servers must use HTTPS; HTTP is allowed only for localhost"
+            }
+            return uri.toASCIIString()
+        }
+
+        fun isSecureForToken(url: String): Boolean = runCatching {
+            val uri = URI(validateServerUrl(url))
+            uri.scheme.equals("https", true) ||
+                (uri.scheme.equals("http", true) && isLoopbackHost(uri.host.orEmpty()))
+        }.getOrDefault(false)
 
         /** Parses JSON or SSE stream responses, safely ignoring keepalive comments and unrelated notifications. */
         fun parse(type: String, body: String, id: Int): JSONObject {
@@ -254,14 +291,42 @@ object McpOAuth {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
-    private fun fetchJson(url: String): JSONObject? = runCatching {
-        val r = Net.request(url, "GET", mapOf("Accept" to "application/json"), timeoutMs = 10_000)
+    private fun isLoopbackHost(host: String): Boolean {
+        val normalized = host.lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+        return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
+    }
+
+    /** OAuth endpoints must be HTTPS; plain HTTP is permitted only for a loopback dev server. */
+    fun validateOAuthEndpoint(raw: String, allowLoopbackHttp: Boolean = true): String {
+        val uri = URI(raw.trim())
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host
+        require(uri.isAbsolute && !host.isNullOrBlank() && (scheme == "https" ||
+            (allowLoopbackHttp && scheme == "http" && isLoopbackHost(host)))) {
+            "OAuth endpoints must use HTTPS (HTTP only on localhost)"
+        }
+        require(uri.rawUserInfo == null && uri.rawFragment == null) {
+            "OAuth endpoint must not contain credentials or a fragment"
+        }
+        require(uri.port == -1 || uri.port in 1..65535) { "Invalid OAuth endpoint port" }
+        return uri.toASCIIString()
+    }
+
+    fun isSafeOAuthEndpoint(raw: String): Boolean =
+        runCatching { validateOAuthEndpoint(raw); true }.getOrDefault(false)
+
+    private fun fetchJson(rawUrl: String): JSONObject? = runCatching {
+        val endpoint = validateOAuthEndpoint(rawUrl)
+        val local = isLoopbackHost(URI(endpoint).host.orEmpty())
+        val r = Net.request(endpoint, "GET", mapOf("Accept" to "application/json"),
+            timeoutMs = 10_000, publicOnly = !local)
         if (r.code in 200..299) JSONObject(r.text) else null
     }.getOrNull()
 
     fun discoverAndStart(serverId: String, serverUrl: String, wwwAuthenticate: String = "", staticClientId: String = ""): McpOAuthStart {
-        val parsed = URI(serverUrl)
-        val origin = "${parsed.scheme}://${parsed.authority}"
+        val safeServerUrl = McpClient.validateServerUrl(serverUrl)
+        val parsed = URI(safeServerUrl)
+        val origin = "${parsed.scheme}://${parsed.rawAuthority}"
         val resourcePath = parsed.path.orEmpty().trimEnd('/')
 
         // 1. Parse resource_metadata from WWW-Authenticate header if present.
@@ -272,7 +337,8 @@ object McpOAuth {
             add("$origin/.well-known/oauth-protected-resource")
         }
         val prm = prmCandidates.firstNotNullOfOrNull(::fetchJson)
-        val authServer = prm?.optJSONArray("authorization_servers")?.optString(0)?.trimEnd('/')?.ifBlank { null } ?: origin
+        val authServerRaw = prm?.optJSONArray("authorization_servers")?.optString(0)?.trimEnd('/')?.ifBlank { null } ?: origin
+        val authServer = validateOAuthEndpoint(authServerRaw).trimEnd('/')
         val scope = prm?.optJSONArray("scopes_supported")?.let { a ->
             (0 until minOf(a.length(), 6)).joinToString(" ") { a.getString(it) }
         }.orEmpty()
@@ -281,22 +347,27 @@ object McpOAuth {
         val asMeta = fetchJson("$authServer/.well-known/oauth-authorization-server")
             ?: fetchJson("$authServer/.well-known/openid-configuration")
             ?: error("Is server par OAuth metadata nahi mila. Personal Access Token / Bearer token se connect karo.")
-        val authEndpoint = asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") }
-        val tokenEndpoint = asMeta.optString("token_endpoint").ifBlank { error("OAuth token_endpoint missing") }
+        val authEndpoint = validateOAuthEndpoint(
+            asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") })
+        val tokenEndpoint = validateOAuthEndpoint(
+            asMeta.optString("token_endpoint").ifBlank { error("OAuth token_endpoint missing") })
 
         // 3. Use static Client ID or RFC 7591 Dynamic Client Registration.
         val clientId = staticClientId.trim().ifBlank {
-            val regEndpoint = asMeta.optString("registration_endpoint")
-            if (regEndpoint.isBlank()) {
+            val regEndpointRaw = asMeta.optString("registration_endpoint")
+            if (regEndpointRaw.isBlank()) {
                 error("Ye server auto OAuth login (Dynamic Client Registration) support nahi karta. Token (PAT) se connect karo.")
             }
+            val regEndpoint = validateOAuthEndpoint(regEndpointRaw)
+            val regLocal = isLoopbackHost(URI(regEndpoint).host.orEmpty())
             val payload = JSONObject()
                 .put("client_name", "AGENT Android")
                 .put("redirect_uris", JSONArray().put(REDIRECT_URI))
                 .put("grant_types", JSONArray().put("authorization_code").put("refresh_token"))
                 .put("response_types", JSONArray().put("code"))
                 .put("token_endpoint_auth_method", "none")
-            val reg = Net.request(regEndpoint, "POST", mapOf("Content-Type" to "application/json", "Accept" to "application/json"), payload.toString(), timeoutMs = 12_000)
+            val reg = Net.request(regEndpoint, "POST", mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                payload.toString(), timeoutMs = 12_000, publicOnly = !regLocal)
             check(reg.code in 200..299) { "OAuth registration fail (HTTP ${reg.code}). Token se connect karo." }
             JSONObject(reg.text).optString("client_id").ifBlank { error("OAuth server ne client_id nahi diya") }
         }
@@ -320,6 +391,8 @@ object McpOAuth {
     }
 
     fun exchangeCode(pending: PendingMcpOAuth, code: String): JSONObject {
+        val endpoint = validateOAuthEndpoint(pending.tokenEndpoint)
+        val local = isLoopbackHost(URI(endpoint).host.orEmpty())
         val body = listOf(
             "grant_type" to "authorization_code",
             "code" to code,
@@ -329,13 +402,17 @@ object McpOAuth {
             "resource" to pending.serverUrl,
         ).joinToString("&") { "${it.first}=${enc(it.second)}" }
         val r = Net.request(
-            pending.tokenEndpoint,
+            endpoint,
             "POST",
             mapOf("Content-Type" to "application/x-www-form-urlencoded", "Accept" to "application/json"),
             body,
             timeoutMs = 15_000,
+            publicOnly = !local,
         )
         check(r.code in 200..299) { "Token exchange fail (HTTP ${r.code}): ${r.text.take(180)}" }
-        return JSONObject(r.text)
+        return JSONObject(r.text).also { tokens ->
+            val tokenType = tokens.optString("token_type")
+            require(tokenType.isBlank() || tokenType.equals("Bearer", true)) { "OAuth server returned an unsupported token type" }
+        }
     }
 }
