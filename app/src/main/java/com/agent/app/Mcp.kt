@@ -77,6 +77,8 @@ class McpClient(
         val id = nextId.getAndIncrement()
         val r = post(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params))
         val reply = parse(r.type, r.text, id)
+        require(reply.optString("jsonrpc") == "2.0") { "MCP response has an invalid JSON-RPC version" }
+        require(reply.has("id") && reply.optInt("id", Int.MIN_VALUE) == id) { "MCP response ID does not match the request" }
         reply.optJSONObject("error")?.let { error("MCP: ${it.optString("message", it.toString())}") }
         return reply.optJSONObject("result") ?: JSONObject()
     }
@@ -233,12 +235,21 @@ class McpClient(
                 (uri.scheme.equals("http", true) && isLoopbackHost(uri.host.orEmpty()))
         }.getOrDefault(false)
 
+        /** True only for an explicitly configured loopback MCP endpoint. */
+        fun isLoopbackUrl(url: String): Boolean = runCatching {
+            isLoopbackHost(URI(validateServerUrl(url)).host.orEmpty())
+        }.getOrDefault(false)
+
         /** Parses JSON or SSE stream responses, safely ignoring keepalive comments and unrelated notifications. */
         fun parse(type: String, body: String, id: Int): JSONObject {
             val trimmed = body.trim()
             if (trimmed.isEmpty()) error("MCP server ne khaali reply diya")
             if (!type.contains("event-stream", ignoreCase = true) && trimmed.startsWith("{")) {
-                return JSONObject(trimmed)
+                return JSONObject(trimmed).also { response ->
+                    require(response.has("id") && response.optInt("id", Int.MIN_VALUE) == id) {
+                        "MCP response ID does not match the request"
+                    }
+                }
             }
             val events = body.replace("\r\n", "\n").split("\n\n")
             for (event in events) {
@@ -252,7 +263,11 @@ class McpClient(
                 if (json.has("id") && json.optInt("id", -1) == id) return json
             }
             // Fallback: plain JSON body even if server mislabeled Content-Type.
-            return runCatching { JSONObject(trimmed) }.getOrNull() ?: error("MCP server ne reply nahi diya")
+            val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: error("MCP server ne reply nahi diya")
+            require(json.has("id") && json.optInt("id", Int.MIN_VALUE) == id) {
+                "MCP response ID does not match the request"
+            }
+            return json
         }
     }
 }
