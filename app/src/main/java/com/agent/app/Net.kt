@@ -16,11 +16,12 @@ object Net {
     fun request(
         url: String, method: String = "GET", headers: Map<String, String> = emptyMap(), body: String? = null,
         timeoutMs: Int = 15000, maxBytes: Int = 2_000_000, retries: Int = 0, publicOnly: Boolean = false,
+        followRedirects: Boolean = true,
     ): Response {
         var failure: Exception? = null
         repeat(retries + 1) {
             try {
-                return once(url, method, headers, body, timeoutMs, maxBytes, publicOnly)
+                return once(url, method, headers, body, timeoutMs, maxBytes, publicOnly, followRedirects)
             } catch (e: java.io.IOException) {
                 failure = e
             }
@@ -28,7 +29,8 @@ object Net {
         throw failure!!
     }
 
-    private fun once(start: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Int, maxBytes: Int, publicOnly: Boolean): Response {
+    private fun once(start: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Int, maxBytes: Int,
+        publicOnly: Boolean, followRedirects: Boolean): Response {
         var url = URL(start)
         repeat(6) {
             require(url.protocol == "http" || url.protocol == "https") { "Sirf http/https allowed hai" }
@@ -47,7 +49,7 @@ object Net {
                 }
                 val code = c.responseCode
                 val location = c.getHeaderField("Location")
-                if (code in 300..399 && location != null && (method == "GET" || method == "HEAD")) {
+                if (followRedirects && code in 300..399 && location != null && (method == "GET" || method == "HEAD")) {
                     url = URL(url, location)
                     return@repeat
                 }
