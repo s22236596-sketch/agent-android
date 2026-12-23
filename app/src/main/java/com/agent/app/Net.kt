@@ -11,7 +11,7 @@ class Response(val code: Int, val url: String, val headers: Map<String, String>,
 }
 
 object Net {
-    const val UA = "Mozilla/5.0 (Linux; Android 14) AGENT/0.2"
+    const val UA = "Mozilla/5.0 (Linux; Android 14) AGENT/0.3"
 
     fun request(
         url: String, method: String = "GET", headers: Map<String, String> = emptyMap(), body: String? = null,
@@ -41,7 +41,7 @@ object Net {
                 c.requestMethod = method
                 c.setRequestProperty("User-Agent", UA)
                 headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-                if (body != null) {
+                if (body != null && method != "GET" && method != "HEAD") {
                     c.doOutput = true
                     c.outputStream.use { it.write(body.toByteArray()) }
                 }
@@ -53,12 +53,15 @@ object Net {
                 }
                 val map = c.headerFields.entries.filter { it.key != null }.associate { it.key.lowercase() to it.value.joinToString(",") }
                 val out = ByteArrayOutputStream()
-                if (method != "HEAD") (if (code >= 400) c.errorStream else c.inputStream)?.use { input ->
-                    val buffer = ByteArray(16384)
-                    while (out.size() < maxBytes) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
+                if (method != "HEAD" && code != 204 && code != 304) {
+                    val stream = runCatching { if (code >= 400) c.errorStream else c.inputStream }.getOrNull()
+                    stream?.use { input ->
+                        val buffer = ByteArray(16384)
+                        while (out.size() < maxBytes) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                        }
                     }
                 }
                 return Response(code, url.toString(), map, out.toByteArray())
@@ -69,11 +72,19 @@ object Net {
         throw java.io.IOException("Bahut zyada redirects")
     }
 
-    /** Stops a web page from steering the model into the phone or home network. */
+    /** Stops a web page from steering the model into the phone or home network (checks all DNS records). */
     fun requirePublic(host: String) {
-        val a = InetAddress.getByName(host)
-        val bytes = a.address
-        val uniqueLocal = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
-        require(!(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress || uniqueLocal)) { "Local network address blocked" }
+        val addresses = InetAddress.getAllByName(host)
+        require(addresses.isNotEmpty()) { "Host resolve nahi hua" }
+        for (a in addresses) {
+            val bytes = a.address
+            val uniqueLocal = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
+            val cgnat = bytes.size == 4 && (bytes[0].toInt() and 0xff) == 100 && (bytes[1].toInt() and 0xc0) == 64
+            val unspecified = bytes.size == 4 && (bytes[0].toInt() and 0xff) == 0
+            require(
+                !(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress ||
+                    a.isMulticastAddress || uniqueLocal || cgnat || unspecified)
+            ) { "Local network address blocked" }
+        }
     }
 }

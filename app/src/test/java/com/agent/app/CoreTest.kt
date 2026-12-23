@@ -35,6 +35,33 @@ class CoreTest {
         assertFalse(out.contains("--- a.bin"))
     }
 
+    @Test fun smartProjectZip() {
+        val project = zip(
+            "node_modules/pkg/index.js" to "noise",
+            "build/out.txt" to "noise2",
+            "src/AuthService.kt" to "class AuthService { fun login() = true }",
+            "src/Other.kt" to "class Other {}",
+            "README.md" to "# My Project",
+        )
+        val preview = Text.zip(project, 2000, "check AuthService login")
+        assertTrue(preview.contains("AuthService.kt"))
+        assertFalse(preview.contains("node_modules/pkg/index.js"))
+        assertFalse(preview.contains("build/out.txt"))
+        assertTrue(preview.contains("skipped"))
+        assertTrue(Text.zipList(project).contains("src/AuthService.kt"))
+        assertTrue(Text.zipSearch(project, "login").contains("src/AuthService.kt:1:"))
+        assertTrue(Text.zipRead(project, "AuthService.kt").contains("class AuthService"))
+    }
+
+    @Test fun sourceShortNames() {
+        assertEquals("Wiki", SourceMeta.shortName("https://en.wikipedia.org/wiki/Taj_Mahal"))
+        assertEquals("GitHub", SourceMeta.shortName("https://github.com/google/guava"))
+        assertEquals("Reddit", SourceMeta.shortName("https://www.reddit.com/r/androiddev/"))
+        assertEquals("Stack", SourceMeta.shortName("https://stackoverflow.com/questions/123"))
+        assertEquals("Example", SourceMeta.shortName("https://blog.example.com/very/long/path?x=1"))
+        assertFalse(SourceMeta.shortName("https://blog.example.com/very/long/path").contains("/"))
+    }
+
     @Test fun wavResample() {
         val stereo48k = ByteArray(48000 * 4)
         assertEquals(16000 * 2, Wav.to16kMono(stereo48k, 48000, 2, 30).size)
@@ -57,13 +84,17 @@ class CoreTest {
         assertEquals("hi", tool.execute("""{"q":"hi"}""", run))
         assertTrue(JSONObject(tool.execute("{}", run)).getString("error").contains("q"))
         assertEquals("failed", JSONObject(run.json()).getJSONArray("tools").getJSONObject(1).getString("state"))
-        assertEquals(1, run.cite("u", "a"))
+        assertEquals(1, run.cite("u", "a", "snippet text"))
         assertEquals(1, run.cite("u", "b"))
+        assertEquals("snippet text", JSONObject(run.json()).getJSONArray("sources").getJSONObject(0).getString("snippet"))
     }
 
-    @Test fun mcpSse() {
-        val body = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"x\"}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n"
+    @Test fun mcpSseAndOAuthPkce() {
+        val body = ": keepalive\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"x\"}\n\ndata: [DONE]\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n"
         assertEquals(2, McpClient.parse("text/event-stream", body, 2).getInt("id"))
+        assertEquals(5, McpClient.parse("application/json", "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}", 5).getInt("id"))
+        val ch = McpOAuth.pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", ch)
     }
 
     @Test fun rankingDropsDuplicates() {
@@ -74,12 +105,19 @@ class CoreTest {
     }
 
     @Test fun redactsSecrets() {
-        assertFalse(Diag.redact("Authorization: Bearer abc.def ghp_0123456789abcdef").let { "abc.def" in it || "ghp_0" in it })
+        assertFalse(Diag.redact("Authorization: Bearer abc.def ghp_0123456789abcdef sk-abcdefghijklmnop").let {
+            "abc.def" in it || "ghp_0" in it || "sk-abcd" in it
+        })
+        assertFalse(Diag.redact("https://x?access_token=secret123&code=xyz").let {
+            "secret123" in it || "xyz" in it
+        })
     }
 
     @Test(expected = IllegalArgumentException::class) fun blocksLocalAddresses() = Net.requirePublic("127.0.0.1")
 
     @Test(expected = IllegalArgumentException::class) fun blocksIpv6UniqueLocal() = Net.requirePublic("fd00::1")
+
+    @Test(expected = IllegalArgumentException::class) fun blocksCgnat() = Net.requirePublic("100.64.0.1")
 
     /** Real network check; skipped unless LIVE=1 so normal builds never depend on third parties. */
     @Test fun liveWeb() {

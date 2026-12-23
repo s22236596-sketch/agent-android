@@ -127,7 +127,7 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
     fun tools(): List<AgentTool> = listOf(
         AgentTool("web_search", "Search the internet for current or unknown facts. Cite results as [n].", listOf(Param("query", "search query"))) { a, run ->
             val hits = search(a.getString("query"))
-            if (hits.isEmpty()) "No results" else hits.joinToString("\n\n") { "[${run.cite(it.url, it.title)}] ${it.title}\n${it.url}\n${it.snippet}" }
+            if (hits.isEmpty()) "No results" else hits.joinToString("\n\n") { "[${run.cite(it.url, it.title, it.snippet)}] ${it.title}\n${it.url}\n${it.snippet}" }
         },
         AgentTool("fetch_page", "Read the text of one web page to verify details.", listOf(Param("url", "page URL"), Param("query", "what to look for", false))) { a, run ->
             val text = page(a.getString("url"), a.optString("query"))

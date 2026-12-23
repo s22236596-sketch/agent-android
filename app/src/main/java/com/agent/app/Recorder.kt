@@ -17,47 +17,59 @@ class Recorder {
     val elapsed = MutableStateFlow(0L)
     @Volatile private var running = false
     private var worker: Thread? = null
+    private val pcmLock = Any()
     private val pcm = ByteArrayOutputStream()
 
     @SuppressLint("MissingPermission")
     fun start() {
+        cancel()
         val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val record = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400))
         check(record.state == AudioRecord.STATE_INITIALIZED) { record.release(); "Microphone available nahi hai" }
-        pcm.reset()
+        synchronized(pcmLock) { pcm.reset() }
         record.startRecording()
         running = true
-        worker = thread {
+        worker = thread(name = "agent-recorder") {
             val buffer = ByteArray(3200)
-            while (running && pcm.size() < 16000 * 2 * 30) {
-                val n = record.read(buffer, 0, buffer.size)
-                if (n <= 0) break
-                pcm.write(buffer, 0, n)
-                var peak = 0
-                for (i in 0 until n - 1 step 2) {
-                    val s = ((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xff)).toShort().toInt()
-                    peak = maxOf(peak, kotlin.math.abs(s))
+            try {
+                while (running) {
+                    val size = synchronized(pcmLock) { pcm.size() }
+                    if (size >= 16000 * 2 * 30) break
+                    val n = record.read(buffer, 0, buffer.size)
+                    if (n <= 0) break
+                    val newSize = synchronized(pcmLock) {
+                        pcm.write(buffer, 0, n)
+                        pcm.size()
+                    }
+                    var peak = 0
+                    for (i in 0 until n - 1 step 2) {
+                        val s = ((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xff)).toShort().toInt()
+                        peak = maxOf(peak, kotlin.math.abs(s))
+                    }
+                    level.value = (peak / 32768f).coerceIn(0f, 1f)
+                    elapsed.value = newSize / 32L
                 }
-                level.value = peak / 32768f
-                elapsed.value = pcm.size() / 32L
+            } finally {
+                runCatching { record.stop() }
+                runCatching { record.release() }
             }
-            record.stop()
-            record.release()
         }
     }
 
     fun cancel() {
         running = false
-        worker?.join()
+        val t = worker
         worker = null
+        // Bound join wait so disposing or canceling never triggers a main-thread ANR.
+        t?.let { runCatching { it.join(600) } }
         level.value = 0f
-        elapsed.value = 0
+        elapsed.value = 0L
     }
 
     fun stop(context: Context): Att {
         val duration = elapsed.value
         cancel()
-        val data = pcm.toByteArray()
+        val data = synchronized(pcmLock) { pcm.toByteArray() }
         require(data.isNotEmpty()) { "Kuch record nahi hua" }
         val file = File(Files.dir(context), "${UUID.randomUUID()}.wav")
         file.writeBytes(Wav.header(data.size) + data)

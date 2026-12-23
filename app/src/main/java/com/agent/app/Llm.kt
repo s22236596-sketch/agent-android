@@ -22,13 +22,23 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 data class LlmState(
-    val loading: Boolean = false, val model: String? = null, val backend: String? = null,
-    val vision: Boolean = false, val audio: Boolean = false, val note: String? = null, val usedMb: Long = 0,
+    val loading: Boolean = false,
+    val model: String? = null,
+    val backend: String? = null,
+    val vision: Boolean = false,
+    val audio: Boolean = false,
+    val maxTokens: Int = 4096,
+    val note: String? = null,
+    val usedMb: Long = 0,
 )
 
 enum class Effort(val label: String, val thinkingBudget: Int, val maxOutput: Int, val results: Int, val history: Int) {
-    LOW("Low", 256, 768, 3, 4000), MEDIUM("Medium", 1024, 1536, 5, 6000), MAX("Max", 2048, 3072, 8, 8000)
+    LOW("Low", 256, 768, 3, 4000),
+    MEDIUM("Medium", 1024, 1536, 5, 6000),
+    MAX("Max", 2048, 3072, 8, 8000),
 }
+
+val CONTEXT_OPTIONS = listOf(4096, 8192, 16384, 32768)
 
 /** Owns the single LiteRT-LM engine. Callers must serialize access (see Generator). */
 class Llm(private val context: Context) {
@@ -42,19 +52,29 @@ class Llm(private val context: Context) {
         return info.availMem / 1_000_000
     }
 
-    private class Plan(val gpu: Boolean, val vision: Boolean, val audio: Boolean)
+    fun totalMb(): Long {
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
+        return info.totalMem / 1_000_000
+    }
 
-    suspend fun load(model: File, preferGpu: Boolean) = withContext(Dispatchers.IO) {
-        if (engine != null && state.value.model == model.name) return@withContext
+    private class Plan(val gpu: Boolean, val vision: Boolean, val audio: Boolean, val maxTokens: Int)
+
+    suspend fun load(model: File, preferGpu: Boolean, requestedTokens: Int = 4096) = withContext(Dispatchers.IO) {
+        val targetTokens = requestedTokens.coerceIn(4096, 32768)
+        if (engine != null && state.value.model == model.name && state.value.maxTokens == targetTokens) return@withContext
         unload()
         val free = availableMb()
         check(free > 700) { "RAM bahut kam hai ($free MB free). Dusre apps band karo." }
-        state.value = LlmState(loading = true, model = model.name)
-        val multimodal = model.name.startsWith("gemma-4") || model.name.startsWith("gemma-3n")
+        state.value = LlmState(loading = true, model = model.name, maxTokens = targetTokens)
+        val multimodal = model.name.startsWith("gemma-4", ignoreCase = true) || model.name.startsWith("gemma-3n", ignoreCase = true)
+        val tokenPlans = if (targetTokens > 4096) listOf(targetTokens, 4096) else listOf(4096)
         val plans = buildList {
-            for (gpu in if (preferGpu) listOf(true, false) else listOf(false)) {
-                if (multimodal) add(Plan(gpu, vision = true, audio = true))
-                add(Plan(gpu, vision = false, audio = false))
+            for (tokens in tokenPlans) {
+                for (gpu in if (preferGpu) listOf(true, false) else listOf(false)) {
+                    if (multimodal) add(Plan(gpu, vision = true, audio = true, maxTokens = tokens))
+                    add(Plan(gpu, vision = false, audio = false, maxTokens = tokens))
+                }
             }
         }
         val failures = mutableListOf<String>()
@@ -66,7 +86,7 @@ class Llm(private val context: Context) {
                         backend = if (plan.gpu) Backend.GPU() else Backend.CPU(),
                         visionBackend = if (plan.vision) (if (plan.gpu) Backend.GPU() else Backend.CPU()) else null,
                         audioBackend = if (plan.audio) Backend.CPU() else null,
-                        maxNumTokens = 4096,
+                        maxNumTokens = plan.maxTokens,
                         cacheDir = context.cacheDir.absolutePath,
                     )
                 )
@@ -77,14 +97,23 @@ class Llm(private val context: Context) {
                     throw t
                 }
                 engine = e
+                val fallbackNotes = buildList {
+                    if (failures.isNotEmpty()) add("Fallback hua: ${failures.last()}")
+                    if (plan.maxTokens < targetTokens) add("Context ${targetTokens / 1024}K ki jagah ${plan.maxTokens / 1024}K pe load hua")
+                }
                 state.value = LlmState(
-                    model = model.name, backend = if (plan.gpu) "GPU" else "CPU", vision = plan.vision, audio = plan.audio,
-                    note = failures.lastOrNull()?.let { "Fallback hua: $it" }, usedMb = maxOf(0, free - availableMb()),
+                    model = model.name,
+                    backend = if (plan.gpu) "GPU" else "CPU",
+                    vision = plan.vision,
+                    audio = plan.audio,
+                    maxTokens = plan.maxTokens,
+                    note = fallbackNotes.joinToString(" • ").ifEmpty { null },
+                    usedMb = maxOf(0, free - availableMb()),
                 )
                 return@withContext
             } catch (t: Throwable) {
-                Diag.log("load ${if (plan.gpu) "GPU" else "CPU"} vision=${plan.vision}", t)
-                failures += "${if (plan.gpu) "GPU" else "CPU"}: ${t.message?.take(200)}"
+                Diag.log("load ${if (plan.gpu) "GPU" else "CPU"} vision=${plan.vision} ctx=${plan.maxTokens}", t)
+                failures += "${if (plan.gpu) "GPU" else "CPU"} ${plan.maxTokens / 1024}K: ${t.message?.take(160)}"
             }
         }
         state.value = LlmState(note = "Load failed: ${failures.lastOrNull()}")
@@ -92,7 +121,9 @@ class Llm(private val context: Context) {
     }
 
     fun unload() {
+        runCatching { active?.cancelProcess() }
         runCatching { engine?.close() }
+        active = null
         engine = null
         state.value = LlmState()
     }
@@ -136,7 +167,9 @@ class Llm(private val context: Context) {
             }
             runCatching {
                 val info = conversation.getBenchmarkInfo()
-                run.tokens = org.json.JSONObject().put("input", info.lastPrefillTokenCount).put("output", info.lastDecodeTokenCount)
+                run.tokens = org.json.JSONObject()
+                    .put("input", info.lastPrefillTokenCount)
+                    .put("output", info.lastDecodeTokenCount)
                     .put("tps", info.lastDecodeTokensPerSecond)
             }
         } finally {
