@@ -384,9 +384,12 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
     }
 
     /** Tools of every enabled server (fast connect timeout so unreachable servers never hang chat). */
-    fun tools(): List<AgentTool> {
+    fun tools(localOnly: Boolean = false): List<AgentTool> {
         val configured = servers.value
         if (configured.isEmpty()) return emptyList()
+        // Keep status visibility for every saved server, but while offline only
+        // attempt connections to explicit loopback endpoints.
+        val eligible = configured.filter { it.enabled && (!localOnly || McpClient.isLoopbackUrl(it.url)) }
         val out = mutableListOf<AgentTool>()
 
         // Always provide live MCP inspection tool so "check karo MCP se kya connected hai" works accurately.
@@ -407,20 +410,20 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
             }.ifBlank { "No MCP servers configured" }
         }
 
-        val hasResources = configured.any { it.enabled && !states.value[it.id]?.resources.isNullOrEmpty() }
+        val hasResources = eligible.any { !states.value[it.id]?.resources.isNullOrEmpty() }
         if (hasResources) {
             out += AgentTool(
                 "mcp_read_resource",
                 "Read an MCP resource URI from a connected MCP server.",
                 listOf(Param("server", "MCP server name"), Param("uri", "resource URI")),
             ) { a, _ ->
-                val srv = configured.firstOrNull { it.enabled && it.name.equals(a.getString("server"), true) }
+                val srv = eligible.firstOrNull { it.name.equals(a.getString("server"), true) }
                     ?: error("Server nahi mila: ${a.getString("server")}")
                 readResource(srv, a.getString("uri")).getOrThrow()
             }
         }
 
-        configured.filter { it.enabled }.forEach { server ->
+        eligible.forEach { server ->
             if (clients[server.id] == null) connect(server, timeoutMs = 6000)
             val client = clients[server.id] ?: return@forEach
             val st = states.value[server.id] ?: return@forEach
