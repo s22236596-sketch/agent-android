@@ -161,7 +161,22 @@ class Models(private val context: Context) {
             val stream = checkNotNull(resolver.openInputStream(uri)) { "File open nahi ho rahi" }
             stream.use { input ->
                 val header = ByteArray(8)
-                require(input.read(header) == 8 && String(header) == "LITERTLM") { "Ye valid LiteRT-LM model nahi hai" }
+                var headerBytes = 0
+                while (headerBytes < header.size) {
+                    val count = input.read(header, headerBytes, header.size - headerBytes)
+                    when {
+                        count > 0 -> headerBytes += count
+                        count < 0 -> break
+                        else -> {
+                            val next = input.read()
+                            if (next < 0) break
+                            header[headerBytes++] = next.toByte()
+                        }
+                    }
+                }
+                require(headerBytes == header.size && String(header, Charsets.US_ASCII) == "LITERTLM") {
+                    "Ye valid LiteRT-LM model nahi hai"
+                }
                 var copied = 8L
                 var lastEmit = 0L
                 part.outputStream().use { out ->
