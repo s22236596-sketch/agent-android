@@ -97,6 +97,24 @@ class CoreTest {
         assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", ch)
     }
 
+    @Test fun validatesMcpAndOAuthEndpoints() {
+        assertEquals("https://example.com/mcp", McpClient.validateServerUrl("https://example.com/mcp"))
+        assertEquals("http://localhost:8765/mcp", McpClient.validateServerUrl("http://localhost:8765/mcp"))
+        assertTrue(McpClient.isSecureForToken("https://example.com/mcp"))
+        assertTrue(McpClient.isSecureForToken("http://127.0.0.1:8765/mcp"))
+        assertFalse(McpClient.isSecureForToken("http://localhost.evil.example/mcp"))
+        assertFalse(McpClient.isSecureForToken("http://127.0.0.1.evil.example/mcp"))
+        assertFalse(runCatching { McpClient.validateServerUrl("http://example.com/mcp") }.isSuccess)
+        assertFalse(runCatching { McpClient.validateServerUrl("https://user:pass@example.com/mcp") }.isSuccess)
+        assertFalse(runCatching { McpClient.validateServerUrl("https://example.com/mcp#fragment") }.isSuccess)
+
+        assertTrue(McpOAuth.isSafeOAuthEndpoint("https://login.example.com/oauth/token"))
+        assertFalse(McpOAuth.isSafeOAuthEndpoint("http://login.example.com/oauth/token"))
+        assertFalse(McpOAuth.isSafeOAuthEndpoint("http://127.0.0.1/oauth/token"))
+        assertFalse(McpOAuth.isSafeOAuthEndpoint("https://user:pass@login.example.com/token"))
+        assertFalse(McpOAuth.isSafeOAuthEndpoint("https://login.example.com/token#fragment"))
+    }
+
     @Test fun rankingDropsDuplicates() {
         val hits = listOf(Hit("x", "https://a.com/p", ""), Hit("y", "https://www.a.com/p/", ""), Hit("kotlin guide", "https://b.com", ""))
         val ranked = Web().rank("kotlin guide", hits)
