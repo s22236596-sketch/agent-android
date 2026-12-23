@@ -323,7 +323,7 @@ object McpOAuth {
         val endpoint = validateOAuthEndpoint(rawUrl, allowLoopbackHttp)
         val local = allowLoopbackHttp && isLoopbackHost(URI(endpoint).host.orEmpty())
         val r = Net.request(endpoint, "GET", mapOf("Accept" to "application/json"),
-            timeoutMs = 10_000, publicOnly = !local)
+            timeoutMs = 10_000, publicOnly = !local, followRedirects = !local)
         if (r.code in 200..299) JSONObject(r.text) else null
     }.getOrNull()
 
