@@ -302,9 +302,10 @@ object McpOAuth {
         val uri = URI(raw.trim())
         val scheme = uri.scheme?.lowercase()
         val host = uri.host
-        require(uri.isAbsolute && !host.isNullOrBlank() && (scheme == "https" ||
-            (allowLoopbackHttp && scheme == "http" && isLoopbackHost(host)))) {
-            "OAuth endpoints must use HTTPS (HTTP only on localhost)"
+        val loopback = !host.isNullOrBlank() && isLoopbackHost(host)
+        require(uri.isAbsolute && !host.isNullOrBlank() &&
+            (if (loopback) allowLoopbackHttp && (scheme == "http" || scheme == "https") else scheme == "https")) {
+            "OAuth endpoints must use HTTPS (HTTP only on localhost MCP servers)"
         }
         require(uri.rawUserInfo == null && uri.rawFragment == null) {
             "OAuth endpoint must not contain credentials or a fragment"
@@ -351,6 +352,9 @@ object McpOAuth {
             ?: error("Is server par OAuth metadata nahi mila. Personal Access Token / Bearer token se connect karo.")
         val authEndpoint = validateOAuthEndpoint(
             asMeta.optString("authorization_endpoint").ifBlank { error("OAuth authorization_endpoint missing") }, allowLoopbackOAuth)
+        val authHost = URI(authEndpoint).host.orEmpty()
+        if (isLoopbackHost(authHost)) require(allowLoopbackOAuth) { "OAuth authorization endpoint cannot target localhost" }
+        else Net.requirePublic(authHost)
         val tokenEndpoint = validateOAuthEndpoint(
             asMeta.optString("token_endpoint").ifBlank { error("OAuth token_endpoint missing") }, allowLoopbackOAuth)
 
@@ -386,7 +390,7 @@ object McpOAuth {
             append("&code_challenge=").append(enc(challenge))
             append("&code_challenge_method=S256")
             append("&state=").append(enc(state))
-            append("&resource=").append(enc(serverUrl))
+            append("&resource=").append(enc(safeServerUrl))
             if (scope.isNotBlank()) append("&scope=").append(enc(scope))
         }
         return McpOAuthStart(authUrl, PendingMcpOAuth(serverId, safeServerUrl, tokenEndpoint, clientId, verifier, state, REDIRECT_URI, allowLoopbackOAuth))
