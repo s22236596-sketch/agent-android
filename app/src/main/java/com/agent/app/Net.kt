@@ -1,0 +1,77 @@
+package com.agent.app
+
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+
+class Response(val code: Int, val url: String, val headers: Map<String, String>, val body: ByteArray) {
+    val text get() = String(body)
+    val type get() = headers["content-type"].orEmpty()
+}
+
+object Net {
+    const val UA = "Mozilla/5.0 (Linux; Android 14) AGENT/0.2"
+
+    fun request(
+        url: String, method: String = "GET", headers: Map<String, String> = emptyMap(), body: String? = null,
+        timeoutMs: Int = 15000, maxBytes: Int = 2_000_000, retries: Int = 0, publicOnly: Boolean = false,
+    ): Response {
+        var failure: Exception? = null
+        repeat(retries + 1) {
+            try {
+                return once(url, method, headers, body, timeoutMs, maxBytes, publicOnly)
+            } catch (e: java.io.IOException) {
+                failure = e
+            }
+        }
+        throw failure!!
+    }
+
+    private fun once(start: String, method: String, headers: Map<String, String>, body: String?, timeoutMs: Int, maxBytes: Int, publicOnly: Boolean): Response {
+        var url = URL(start)
+        repeat(6) {
+            require(url.protocol == "http" || url.protocol == "https") { "Sirf http/https allowed hai" }
+            if (publicOnly) requirePublic(url.host)
+            val c = url.openConnection() as HttpURLConnection
+            try {
+                c.instanceFollowRedirects = false
+                c.connectTimeout = timeoutMs
+                c.readTimeout = timeoutMs
+                c.requestMethod = method
+                c.setRequestProperty("User-Agent", UA)
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                if (body != null) {
+                    c.doOutput = true
+                    c.outputStream.use { it.write(body.toByteArray()) }
+                }
+                val code = c.responseCode
+                val location = c.getHeaderField("Location")
+                if (code in 300..399 && location != null && (method == "GET" || method == "HEAD")) {
+                    url = URL(url, location)
+                    return@repeat
+                }
+                val map = c.headerFields.entries.filter { it.key != null }.associate { it.key.lowercase() to it.value.joinToString(",") }
+                val out = ByteArrayOutputStream()
+                if (method != "HEAD") (if (code >= 400) c.errorStream else c.inputStream)?.use { input ->
+                    val buffer = ByteArray(16384)
+                    while (out.size() < maxBytes) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                }
+                return Response(code, url.toString(), map, out.toByteArray())
+            } finally {
+                c.disconnect()
+            }
+        }
+        throw java.io.IOException("Bahut zyada redirects")
+    }
+
+    /** Stops a web page from steering the model into the phone or home network. */
+    fun requirePublic(host: String) {
+        val a = InetAddress.getByName(host)
+        require(!(a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress)) { "Local network address blocked" }
+    }
+}

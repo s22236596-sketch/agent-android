@@ -16,7 +16,8 @@ data class ModelSpec(val file: String, val repo: String, val label: String) {
 }
 
 val CATALOG = listOf(
-    ModelSpec("gemma-4-E2B-it.litertlm", "litert-community/gemma-4-E2B-it-litert-lm", "Gemma 4 E2B (~2.6 GB)"),
+    ModelSpec("gemma-4-E2B-it.litertlm", "litert-community/gemma-4-E2B-it-litert-lm", "Gemma 4 E2B • 2.5 GB • text, photo, audio"),
+    ModelSpec("Qwen3-0.6B.litertlm", "litert-community/Qwen3-0.6B", "Low memory: Qwen3 0.6B • 0.6 GB • sirf text"),
 )
 
 class Models(private val context: Context) {
