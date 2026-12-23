@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -139,7 +138,8 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                     IconButton(onClick = {
                         keyboardController?.hide()
                         menuScope.launch {
-                            delay(250)
+                            // Let the IME dismissal animate before the popup takes focus.
+                            repeat(12) { withFrameNanos { } }
                             menu = true
                         }
                     }) {
