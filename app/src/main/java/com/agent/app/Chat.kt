@@ -137,8 +137,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                     StatusPill("$connectedMcp MCP", AccentGreen, pulsing = true) { go(Screen.PLUGINS) }
                 }
                 IconButton(onClick = {
-                    // Clear focus before showing the menu. A window-anchored Popup can be
-                    // dismissed when Android restores IME focus immediately after a send.
+                    // Dismiss the IME before opening the in-window menu overlay.
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     menu = true
