@@ -30,8 +30,7 @@ class SmokeTest {
 
     private fun open(item: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        // The app hides the IME on menu tap; advance the popup animation before clicking.
-        compose.mainClock.advanceTimeBy(500)
+        // The menu is rendered in the app's Compose window, independent of the IME popup.
         compose.waitForIdle()
         compose.onNodeWithText(item, substring = false).assertIsDisplayed()
         compose.onNodeWithText(item, substring = false).performClick()
