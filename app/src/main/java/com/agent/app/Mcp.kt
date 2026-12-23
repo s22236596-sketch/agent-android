@@ -48,7 +48,9 @@ class McpClient(
         customHeaders.forEach { (k, v) ->
             val key = k.trim()
             val value = v.trim()
-            require(key.matches(Regex("[!#$%&'*+.^_\u0060|~0-9A-Za-z-]+")) && '\r' !in value && '\n' !in value) {
+            val tokenPunctuation = setOf('!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~')
+            require(key.isNotBlank() && key.all { it.isLetterOrDigit() || it in tokenPunctuation } &&
+                '\r' !in value && '\n' !in value) {
                 "Invalid MCP header"
             }
             require(key.lowercase() !in reserved) { "Reserved MCP header cannot be overridden: $key" }
