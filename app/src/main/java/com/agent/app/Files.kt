@@ -89,14 +89,14 @@ object Files {
         }
     }.getOrDefault(0)
 
-    fun extract(context: Context, a: Att, limit: Int): Extracted = try {
+    fun extract(context: Context, a: Att, limit: Int, query: String = ""): Extracted = try {
         val file = File(a.path)
         when (a.kind) {
             Kind.TEXT -> Extracted(Text.read(file.inputStream(), limit))
             Kind.PDF -> pdf(context, file, limit)
             Kind.DOC -> if (a.name.endsWith(".docx", true)) Extracted(Text.docx(file, limit))
                 else Extracted(note = "Purana .doc format nahi padha ja sakta, DOCX ya PDF bhejo")
-            Kind.ZIP -> Extracted(Text.zip(file, limit))
+            Kind.ZIP -> Extracted(Text.zip(file, limit, query))
             Kind.IMAGE -> Extracted(images = listOfNotNull(jpeg(context, decode(file, 1024))))
             Kind.VIDEO -> video(context, file, a.durationMs)
             Kind.AUDIO -> Extracted(audio = toWav(context, file), note = if (a.durationMs > 30_000) "Sirf pehle 30 second sune gaye" else null)

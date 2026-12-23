@@ -6,9 +6,10 @@ import org.json.JSONObject
 /** Live record of what tools did during one answer; persisted as the message's meta. */
 class ToolRun(private val onChange: () -> Unit = {}) {
     private val events = mutableListOf<JSONObject>()
-    private val sources = LinkedHashMap<String, String>()
+    private val sources = LinkedHashMap<String, JSONObject>()
     private val images = mutableListOf<JSONObject>()
     private var thinking = false
+    private var phase: String? = null
     var tokens: JSONObject? = null
 
     fun setThinking(active: Boolean, notify: Boolean = true) {
@@ -21,22 +22,49 @@ class ToolRun(private val onChange: () -> Unit = {}) {
         if (changed && notify) onChange()
     }
 
+    fun setPhase(text: String?, notify: Boolean = true) {
+        val changed = synchronized(this) {
+            if (phase == text) false else {
+                phase = text
+                true
+            }
+        }
+        if (changed && notify) onChange()
+    }
+
     fun start(name: String, args: String): JSONObject {
-        val e = JSONObject().put("name", name).put("args", args.take(200)).put("state", "running")
+        val e = JSONObject()
+            .put("name", name)
+            .put("args", args.take(240))
+            .put("state", "running")
+            .put("startedAt", System.currentTimeMillis())
         synchronized(this) { events.add(e) }
         onChange()
         return e
     }
 
     fun finish(e: JSONObject, ok: Boolean, detail: String) {
-        synchronized(this) { e.put("state", if (ok) "done" else "failed").put("detail", detail.take(600)) }
+        synchronized(this) {
+            val start = e.optLong("startedAt", 0L)
+            if (start > 0L) e.put("ms", (System.currentTimeMillis() - start).coerceAtLeast(0L))
+            e.put("state", if (ok) "done" else "failed").put("detail", detail.take(900))
+        }
         onChange()
     }
 
-    /** Returns the citation number for a URL. */
+    /** Returns the citation number for a URL. Stores optional snippet for rich source previews. */
     @Synchronized
-    fun cite(url: String, title: String): Int {
-        sources.putIfAbsent(url, title)
+    fun cite(url: String, title: String, snippet: String = ""): Int {
+        val existing = sources[url]
+        if (existing == null) {
+            sources[url] = JSONObject()
+                .put("url", url)
+                .put("title", title.ifBlank { url })
+                .put("snippet", snippet.take(240))
+        } else {
+            if (existing.optString("title").isBlank() && title.isNotBlank()) existing.put("title", title)
+            if (existing.optString("snippet").isBlank() && snippet.isNotBlank()) existing.put("snippet", snippet.take(240))
+        }
         return sources.keys.indexOf(url) + 1
     }
 
@@ -48,9 +76,10 @@ class ToolRun(private val onChange: () -> Unit = {}) {
     @Synchronized
     fun json(): String = JSONObject()
         .put("tools", JSONArray(events))
-        .put("sources", JSONArray(sources.map { JSONObject().put("url", it.key).put("title", it.value) }))
+        .put("sources", JSONArray(sources.values.toList()))
         .put("images", JSONArray(images))
         .put("thinking", thinking)
+        .put("phase", phase)
         .put("tokens", tokens)
         .toString()
 }
@@ -70,7 +99,7 @@ class AgentTool(val name: String, val description: String, val schema: JSONObjec
             val args = JSONObject(raw.ifBlank { "{}" })
             val required = schema.optJSONArray("required") ?: JSONArray()
             for (i in 0 until required.length()) require(args.has(required.getString(i))) { "Missing argument: ${required.getString(i)}" }
-            val result = body(args, run).take(5000)
+            val result = body(args, run).take(6000)
             run.finish(event, true, result)
             result
         } catch (t: Exception) {

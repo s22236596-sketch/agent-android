@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,9 +30,8 @@ jobs:
           name: AGENT-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Live web check (informational)
-        continue-on-error: true
-        run: LIVE=1 gradle :app:testDebugUnitTest --rerun --tests '*liveWeb' --info --console=plain | grep -E "LIVE|FAIL|Exception" || true
+      - name: Live web test (required)
+        run: LIVE=1 gradle :app:testDebugUnitTest --rerun --tests '*liveWeb' --info --console=plain
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 45
