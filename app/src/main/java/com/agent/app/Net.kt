@@ -93,7 +93,8 @@ object Net {
             // Non-global special-purpose IPv4 ranges not consistently classified by
             // InetAddress (documentation, benchmarking, deprecated relay, reserved).
             val reservedV4 = v4 && (
-                (first == 192 && second == 0) ||
+                (first == 192 && second == 0 && third == 0) ||
+                    (first == 192 && second == 0 && third == 2) ||
                     (first == 192 && second == 88 && third == 99) ||
                     (first == 198 && second in 18..19) ||
                     (first == 198 && second == 51 && third == 100) ||
