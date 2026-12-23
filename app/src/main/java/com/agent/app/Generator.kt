@@ -168,10 +168,14 @@ class Generator(private val app: AgentApp) {
     }
 
     private fun start(messageId: String) {
-        runCatching { ContextCompat.startForegroundService(app, Intent(app, GenService::class.java)) }
-            .onFailure { Diag.log("foreground service", it) }
         val job = scope.launch(start = CoroutineStart.LAZY) { run(messageId) }
         if (jobs.putIfAbsent(messageId, job) != null) return
+        // A missing model fails immediately and does not need a foreground service.
+        // Avoid starting a service that can be stopped before Android delivers onStartCommand.
+        if (app.models.installed().isNotEmpty()) {
+            runCatching { ContextCompat.startForegroundService(app, Intent(app, GenService::class.java)) }
+                .onFailure { Diag.log("foreground service", it) }
+        }
         job.invokeOnCompletion {
             jobs.remove(messageId)
             messageToChat.remove(messageId)
