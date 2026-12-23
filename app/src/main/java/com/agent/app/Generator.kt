@@ -219,19 +219,23 @@ class Generator(private val app: AgentApp) {
 
     private fun tools(attachments: List<Att>): List<AgentTool> {
         val out = mutableListOf<AgentTool>()
-        // Local project ZIP inspection works 100% offline.
+        // Local project ZIP tools and explicitly configured loopback MCP servers
+        // remain usable without internet. Remote providers are added only online.
         out += zipTools(attachments)
-        if (!online()) return out
-        if (web) out += Web(
-            timeoutMs = prefs.getInt("timeout", 15) * 1000,
-            retries = prefs.getInt("retries", 1),
-            searx = prefs.getString("searx", "").orEmpty(),
-            maxResults = effort.results,
-        ).tools()
-        if (app.secrets.get("github") != null && prefs.getBoolean("githubTools", true)) {
-            out += GitHub({ app.secrets.get("github") }, app.approvals::ask).tools()
+        if (online()) {
+            if (web) out += Web(
+                timeoutMs = prefs.getInt("timeout", 15) * 1000,
+                retries = prefs.getInt("retries", 1),
+                searx = prefs.getString("searx", "").orEmpty(),
+                maxResults = effort.results,
+            ).tools()
+            if (app.secrets.get("github") != null && prefs.getBoolean("githubTools", true)) {
+                out += GitHub({ app.secrets.get("github") }, app.approvals::ask).tools()
+            }
+            out += app.mcp.tools()
+        } else {
+            out += app.mcp.tools(localOnly = true)
         }
-        out += app.mcp.tools()
         return out
     }
 
