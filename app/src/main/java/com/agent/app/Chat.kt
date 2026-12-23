@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as SystemSettings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,7 +49,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,9 +84,6 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
     val messages = remember(version, chatId) { if (chatId.isEmpty()) emptyList() else app.db.messages(chatId) }
     val list = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    var menu by remember { mutableStateOf(false) }
-    BackHandler(enabled = menu) { menu = false }
     var viewing by remember { mutableStateOf<Att?>(null) }
     val animate = app.animationsEnabled
 
@@ -109,8 +104,7 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         TopBar(
             title = "AGENT",
             subtitle = {
@@ -139,10 +133,9 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                     StatusPill("$connectedMcp MCP", AccentGreen, pulsing = true) { go(Screen.PLUGINS) }
                 }
                 IconButton(onClick = {
-                    // Dismiss the IME before opening the in-window menu overlay.
-                    focusManager.clearFocus(force = true)
+                    // Switch to a dedicated navigation destination; generation stays in the app scope.
                     keyboardController?.hide()
-                    menu = true
+                    go(Screen.MENU)
                 }) {
                     Box {
                         Icon(Icons.Default.Menu, "Menu")
@@ -212,67 +205,6 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
         }
         Composer(app, chatId, messages, open, go) { viewing = it }
     }
-        // Draw the menu inside the existing Compose window. Unlike Popup and ModalBottomSheet,
-        // this overlay stays anchored while Android shows or hides the software keyboard.
-        if (menu) {
-            val chatCount = remember(version) { app.db.chats("").size }
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .clickable { menu = false }
-                )
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd)
-                        .padding(top = 60.dp, end = 8.dp)
-                        .widthIn(min = 230.dp, max = 290.dp),
-                    color = Color(0xFF24242A),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Line),
-                    shadowElevation = 12.dp,
-                ) {
-                    Column(Modifier.padding(vertical = 6.dp)) {
-                        MenuCardItem(
-                            icon = Icons.Default.AddComment,
-                            tint = AccentGreen,
-                            title = "New Chat",
-                            subtitle = "Fresh conversation",
-                            onClick = { menu = false; open("") },
-                        )
-                        MenuCardItem(
-                            icon = Icons.Default.History,
-                            tint = AccentBlue,
-                            title = "Chat History",
-                            subtitle = if (chatCount > 0) "$chatCount saved chats" else "Search & manage",
-                            badge = if (otherRunningChat != null) "LIVE" else null,
-                            badgeColor = AccentAmber,
-                            onClick = { menu = false; go(Screen.HISTORY) },
-                        )
-                        MenuCardItem(
-                            icon = Icons.Default.Extension,
-                            tint = AccentAmber,
-                            title = "Plugins",
-                            subtitle = if (connectedMcp > 0) "$connectedMcp MCP connected" else "MCP & GitHub",
-                            badge = if (connectedMcp > 0) "$connectedMcp" else null,
-                            badgeColor = AccentGreen,
-                            onClick = { menu = false; go(Screen.PLUGINS) },
-                        )
-                        HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Line.copy(alpha = 0.7f))
-                        MenuCardItem(
-                            icon = Icons.Default.Settings,
-                            tint = Color(0xFFD0D0DA),
-                            title = "Settings",
-                            subtitle = if (llm.model != null) "${llm.backend} • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
-                            badge = if (diagCount > 0) "$diagCount" else null,
-                            badgeColor = AccentRed,
-                            onClick = { menu = false; go(Screen.SETTINGS) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     viewing?.let { Viewer(it) { viewing = null } }
 }
 
@@ -313,6 +245,64 @@ private fun MenuCardItem(
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
     )
+}
+
+
+@Composable
+fun AgentMenuScreen(app: AgentApp, open: (String) -> Unit, go: (Screen) -> Unit, back: () -> Unit) {
+    val version by app.db.version.collectAsState()
+    val llm by app.llm.state.collectAsState()
+    val mcpStates by app.mcp.states.collectAsState()
+    val mcpServers by app.mcp.servers.collectAsState()
+    val activeChats by app.generator.activeChats.collectAsState()
+    val diagCount by Diag.count.collectAsState()
+    val chatCount = remember(version) { app.db.chats("").size }
+    val connectedMcp = mcpServers.count { it.enabled && mcpStates[it.id]?.phase == McpStatus.CONNECTED }
+    val hasLiveWork = activeChats.isNotEmpty()
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar("Menu", back, subtitle = { Text("AGENT navigation", fontSize = 11.sp, color = Dim) })
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MenuCardItem(
+                icon = Icons.Default.AddComment,
+                tint = AccentGreen,
+                title = "New Chat",
+                subtitle = "Fresh conversation",
+                onClick = { open("") },
+            )
+            MenuCardItem(
+                icon = Icons.Default.History,
+                tint = AccentBlue,
+                title = "Chat History",
+                subtitle = if (chatCount > 0) "${chatCount} saved chats" else "Search & manage",
+                badge = if (hasLiveWork) "LIVE" else null,
+                badgeColor = AccentAmber,
+                onClick = { go(Screen.HISTORY) },
+            )
+            MenuCardItem(
+                icon = Icons.Default.Extension,
+                tint = AccentAmber,
+                title = "Plugins",
+                subtitle = if (connectedMcp > 0) "${connectedMcp} MCP connected" else "MCP & GitHub",
+                badge = if (connectedMcp > 0) "${connectedMcp}" else null,
+                badgeColor = AccentGreen,
+                onClick = { go(Screen.PLUGINS) },
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Line.copy(alpha = 0.7f))
+            MenuCardItem(
+                icon = Icons.Default.Settings,
+                tint = Color(0xFFD0D0DA),
+                title = "Settings",
+                subtitle = if (llm.model != null) "Model loaded • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
+                badge = if (diagCount > 0) "${diagCount}" else null,
+                badgeColor = AccentRed,
+                onClick = { go(Screen.SETTINGS) },
+            )
+        }
+    }
 }
 
 @Composable
