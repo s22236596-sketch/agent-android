@@ -30,10 +30,10 @@ class SmokeTest {
 
     private fun open(item: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        // DropdownMenu is composed asynchronously; wait for its semantics node before tapping.
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(item, substring = false).fetchSemanticsNodes().isNotEmpty()
-        }
+        // Advance the popup animation before querying/clicking its semantics node.
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onNodeWithText(item, substring = false).assertIsDisplayed()
         compose.onNodeWithText(item, substring = false).performClick()
     }
 
