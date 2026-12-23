@@ -105,14 +105,56 @@ class Web(private val timeoutMs: Int = 15000, private val retries: Int = 1, priv
             .put("is_direct_file", isFile)
     }
 
+    private fun imagesResponse(url: String): JSONObject {
+        var lastFailure: String? = null
+        repeat(3) { attempt ->
+            val response = get(url)
+            val transientHttp = response.code == 429 || response.code in 500..504
+            if (transientHttp) {
+                lastFailure = "HTTP ${response.code}"
+                if (attempt < 2) {
+                    val retryAfter = response.headers["retry-after"]?.toLongOrNull()
+                    val delayMs = retryAfter?.times(1000L)?.coerceIn(250L, 5000L) ?: (500L shl attempt)
+                    try {
+                        Thread.sleep(delayMs)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("Image search retry interrupted", e)
+                    }
+                }
+                return@repeat
+            }
+            check(response.code in 200..299) { "Image search HTTP ${response.code}" }
+            val root = JSONObject(response.text)
+            val apiError = root.optJSONObject("error")
+            if (apiError != null) {
+                val code = apiError.optString("code")
+                val info = apiError.optString("info", code)
+                val transientApi = code in setOf("maxlag", "ratelimited", "readonly") ||
+                    info.contains("too busy", ignoreCase = true) ||
+                    info.contains("temporarily unavailable", ignoreCase = true)
+                if (!transientApi) error("Image search: $info")
+                lastFailure = "Image search: $info"
+                if (attempt < 2) {
+                    try {
+                        Thread.sleep(500L shl attempt)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("Image search retry interrupted", e)
+                    }
+                }
+                return@repeat
+            }
+            return root
+        }
+        error("Image search failed after 3 attempts: ${lastFailure ?: "unknown transient error"}")
+    }
+
     fun images(query: String): JSONArray {
-        val r = get(
+        val url =
             "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=6" +
                 "&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=640&gsrsearch=" + enc("$query filetype:bitmap")
-        )
-        check(r.code in 200..299) { "Image search HTTP ${r.code}" }
-        val root = JSONObject(r.text)
-        root.optJSONObject("error")?.let { error("Image search: ${it.optString("info", it.optString("code"))}") }
+        val root = imagesResponse(url)
         val pages = root.optJSONObject("query")?.optJSONObject("pages") ?: return JSONArray()
         val items = pages.keys().asSequence().map { pages.getJSONObject(it) }.sortedBy { it.optInt("index") }.mapNotNull { p ->
             val info = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
