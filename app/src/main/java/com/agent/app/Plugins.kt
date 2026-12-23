@@ -326,7 +326,9 @@ class McpManager(context: Context, private val secrets: Secrets, private val app
         tokens.optString("refresh_token").takeIf { it.isNotBlank() }?.let { secrets.put("mcp_refresh_${pending.serverId}", it) }
         update(server.copy(authMode = "oauth", enabled = true))
         updateState(server.id, "OAuth token mil gaya, connecting…", "Connecting…", McpStatus.CONNECTING)
-        connect(server)
+        check(connect(server)) {
+            states.value[server.id]?.status ?: "OAuth token saved, but MCP connection failed"
+        }
         server
     }
 
