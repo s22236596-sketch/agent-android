@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -73,6 +72,7 @@ fun openAppSettings(context: Context) {
     context.startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Screen) -> Unit) {
     val version by app.db.version.collectAsState()
@@ -86,7 +86,6 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
     val list = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val menuScope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Att?>(null) }
     val animate = app.animationsEnabled
@@ -136,76 +135,24 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
                 if (connectedMcp > 0) {
                     StatusPill("$connectedMcp MCP", AccentGreen, pulsing = true) { go(Screen.PLUGINS) }
                 }
-                Box {
-                    IconButton(onClick = {
-                        // Release the composer focus as well as hiding the IME. Keeping the
-                        // text field focused can cause Android to reclaim the keyboard and
-                        // cover/dismiss the popup after a send.
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        menuScope.launch {
-                            // Let the IME dismissal animate before the popup takes focus.
-                            repeat(12) { withFrameNanos { } }
-                            menu = true
+                IconButton(onClick = {
+                    // Clear focus before showing the menu. A window-anchored Popup can be
+                    // dismissed when Android restores IME focus immediately after a send.
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    menu = true
+                }) {
+                    Box {
+                        Icon(Icons.Default.Menu, "Menu")
+                        if (otherRunningChat != null || diagCount > 0) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .background(if (otherRunningChat != null) AccentAmber else AccentRed, CircleShape)
+                            )
                         }
-                    }) {
-                        Box {
-                            Icon(Icons.Default.Menu, "Menu")
-                            if (otherRunningChat != null || diagCount > 0) {
-                                Box(
-                                    Modifier
-                                        .size(8.dp)
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .background(if (otherRunningChat != null) AccentAmber else AccentRed, CircleShape)
-                                )
-                            }
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = menu,
-                        onDismissRequest = { menu = false },
-                        offset = DpOffset(0.dp, 6.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        containerColor = Color(0xFF24242A),
-                        border = BorderStroke(1.dp, Line),
-                    ) {
-                        val chatCount = remember(menu, version) { if (menu) app.db.chats("").size else 0 }
-                        MenuCardItem(
-                            icon = Icons.Default.AddComment,
-                            tint = AccentGreen,
-                            title = "New Chat",
-                            subtitle = "Fresh conversation",
-                            onClick = { menu = false; open("") },
-                        )
-                        MenuCardItem(
-                            icon = Icons.Default.History,
-                            tint = AccentBlue,
-                            title = "Chat History",
-                            subtitle = if (chatCount > 0) "$chatCount saved chats" else "Search & manage",
-                            badge = if (otherRunningChat != null) "LIVE" else null,
-                            badgeColor = AccentAmber,
-                            onClick = { menu = false; go(Screen.HISTORY) },
-                        )
-                        MenuCardItem(
-                            icon = Icons.Default.Extension,
-                            tint = AccentAmber,
-                            title = "Plugins",
-                            subtitle = if (connectedMcp > 0) "$connectedMcp MCP connected" else "MCP & GitHub",
-                            badge = if (connectedMcp > 0) "$connectedMcp" else null,
-                            badgeColor = AccentGreen,
-                            onClick = { menu = false; go(Screen.PLUGINS) },
-                        )
-                        HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Line.copy(alpha = 0.7f))
-                        MenuCardItem(
-                            icon = Icons.Default.Settings,
-                            tint = Color(0xFFD0D0DA),
-                            title = "Settings",
-                            subtitle = if (llm.model != null) "${llm.backend} • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
-                            badge = if (diagCount > 0) "$diagCount" else null,
-                            badgeColor = AccentRed,
-                            onClick = { menu = false; go(Screen.SETTINGS) },
-                        )
                     }
                 }
             }
@@ -263,6 +210,61 @@ fun ChatScreen(app: AgentApp, chatId: String, open: (String) -> Unit, go: (Scree
         }
         Composer(app, chatId, messages, open, go) { viewing = it }
     }
+    // An in-tree modal sheet avoids the IME/focus race of a window-anchored DropdownMenu.
+    if (menu) {
+        val chatCount = remember(version) { app.db.chats("").size }
+        ModalBottomSheet(
+            onDismissRequest = { menu = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF24242A),
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            dragHandle = {
+                Box(
+                    Modifier.padding(top = 10.dp, bottom = 6.dp).width(36.dp).height(4.dp)
+                        .background(Line, RoundedCornerShape(2.dp))
+                )
+            },
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 18.dp)) {
+                MenuCardItem(
+                    icon = Icons.Default.AddComment,
+                    tint = AccentGreen,
+                    title = "New Chat",
+                    subtitle = "Fresh conversation",
+                    onClick = { menu = false; open("") },
+                )
+                MenuCardItem(
+                    icon = Icons.Default.History,
+                    tint = AccentBlue,
+                    title = "Chat History",
+                    subtitle = if (chatCount > 0) "$chatCount saved chats" else "Search & manage",
+                    badge = if (otherRunningChat != null) "LIVE" else null,
+                    badgeColor = AccentAmber,
+                    onClick = { menu = false; go(Screen.HISTORY) },
+                )
+                MenuCardItem(
+                    icon = Icons.Default.Extension,
+                    tint = AccentAmber,
+                    title = "Plugins",
+                    subtitle = if (connectedMcp > 0) "$connectedMcp MCP connected" else "MCP & GitHub",
+                    badge = if (connectedMcp > 0) "$connectedMcp" else null,
+                    badgeColor = AccentGreen,
+                    onClick = { menu = false; go(Screen.PLUGINS) },
+                )
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Line.copy(alpha = 0.7f))
+                MenuCardItem(
+                    icon = Icons.Default.Settings,
+                    tint = Color(0xFFD0D0DA),
+                    title = "Settings",
+                    subtitle = if (llm.model != null) "${llm.backend} • ${app.contextTokens / 1024}K ctx" else "Models & permissions",
+                    badge = if (diagCount > 0) "$diagCount" else null,
+                    badgeColor = AccentRed,
+                    onClick = { menu = false; go(Screen.SETTINGS) },
+                )
+            }
+        }
+    }
+
     viewing?.let { Viewer(it) { viewing = null } }
 }
 
