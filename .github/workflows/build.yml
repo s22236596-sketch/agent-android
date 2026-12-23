@@ -7,6 +7,6 @@ jobs:
     steps:
       - run: |
           curl -fsS -o a.aar https://dl.google.com/android/maven2/com/google/ai/edge/litertlm/litertlm-android/0.20.1/litertlm-android-0.20.1.aar
-          unzip -q a.aar classes.jar; unzip -l a.aar | grep '\.so'
-          for c in EngineConfig Conversation ConversationConfig Message Contents Content OpenApiTool ToolKt ToolProvider Backend ResponseStats ExecutorStats SamplerConfig BenchmarkInfo; do echo "== $c"; javap -cp classes.jar com.google.ai.edge.litertlm.$c | grep -vE "hashCode|equals|toString|component[0-9]" || true; done
-          unzip -Z1 classes.jar | grep -E 'litertlm/[A-Za-z]+\.class$' | tr '\n' ' '
+          unzip -q a.aar classes.jar
+          for c in BenchmarkInfo ThinkingConfig Content\$ImageFile Content\$AudioFile ExperimentalFlags; do echo "PROBE $c"; javap -cp classes.jar "com.google.ai.edge.litertlm.$c" | grep -vE "hashCode|equals|toString|component|copy" || true; done
+          for r in Qwen3-0.6B gemma-4-E2B-it-litert-lm; do echo "PROBE $r"; curl -s https://huggingface.co/api/models/litert-community/$r/tree/main | jq -r '.[]|[.path,.size]|@tsv'; done
